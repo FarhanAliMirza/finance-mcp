@@ -1,28 +1,32 @@
 ---
 name: finance-ledger
-description: Use the local finance-mcp ledger to record or correct personal expenses, answer spending questions, check or set a monthly budget, and manage payment methods.
+description: Log and correct expenses, check spending and budgets, or manage payment methods in the local finance-mcp ledger.
 ---
 
 # Finance ledger
 
-Use the `finance-mcp` tools. `ledger_context` gives the local date, timezone, currency, and categories when needed. Amount fields are whole INR paise. Convert ₹150.25 to `15025` and display it in rupees. Report saved entries and totals from tool results.
+Use the `finance-mcp` tools. Check `ledger_context` for the ledger date, timezone, or categories. Send amounts in whole paise and show them in rupees. For example, send `15025` for ₹150.25. Use the tool result when confirming a save or reporting a total.
 
 ## Record expenses
 
-- Extract the amount and a short description. Ask if either is unclear. Select the best supported category, using Other when none fits.
-- Use the ledger's current date if the user omitted the date. Resolve relative dates in the ledger timezone and send explicit dates as `YYYY-MM-DD`.
-- Before saving, ask how the user paid if they haven't said. Offer the available methods from `list_payment_options`. Save with `paymentMethodId: null` only if the user explicitly chooses to skip the payment method.
-- When the user specifies a payment, look up its ID and optional sub-method ID with `list_payment_options`. Clarify an ambiguous choice. Ask before adding a missing option, and use one method with at most one of its sub-methods.
-- Use a fresh `requestKey` for each intended expense. After an uncertain save, retry with the same key and arguments. A separate purchase gets a new key even if its details match. If the server says the previous expense was deleted, report that result before considering a new save.
+- Ask if the amount or what the purchase was for is unclear. Use Other if no category fits.
+- Default to today. Resolve relative dates in the ledger timezone and send dates as `YYYY-MM-DD`.
+- Give each purchase a new `requestKey`, even when the details match an earlier purchase. If the save times out, retry with the same key and arguments. If the server says the expense was later deleted, tell the user.
+
+### Ask how they paid
+
+If the user hasn't said how they paid, call `list_payment_options` for the active choices. Ask "How did you pay?" using the host's buttons or single-select picker when available. Offer the top-level methods and a **Skip payment method** choice. If the host only supports text, list the same choices in the question. Wait for the user's answer before saving. Send `paymentMethodId: null` only if they choose to skip.
+
+If the user named a method or sub-method, look up its ID in `list_payment_options`. Ask the user to choose if the name matches more than one option. Ask before adding a missing option. A sub-method is optional and must belong to the selected method.
 
 ## Answer spending and budget questions
 
-- For expense lists and spending summaries, ask for a range when the user gives none. Offer this week, this month, or the past few days. Use the ledger's timezone when resolving dates. `last_n_days` includes today, and custom dates are inclusive.
-- Use `summarize_expenses` for totals and `list_expenses` for individual records. Follow `nextOffset` if more results are needed. A method filter includes its sub-methods. Pick a sub-method filter for a question about just that option. Include archived options when identifying historical payments.
-- Use `get_monthly_budget` for budget questions. Its default is the current month. Use `set_monthly_budget` when the user asks to set a new limit. It applies from the current month forward.
+- Ask for a date range if the user requests expenses or spending totals without one. Offer this week, this month, or the past few days. Resolve dates in the ledger timezone. `last_n_days` includes today. Custom ranges include both dates.
+- Use `summarize_expenses` for totals and `list_expenses` for entries. Use `nextOffset` to fetch more entries. A method filter includes its sub-methods. Use a sub-method filter for that option alone. Include archived options for historical searches.
+- `get_monthly_budget` defaults to the current month. `set_monthly_budget` applies the new limit from the current month forward.
 
 ## Make corrections
 
-- Use the previously returned expense ID for an unambiguous reference such as “change that to ₹200.” Otherwise use the available context to find candidate records and ask which one to change. Keep the original fields the user did not ask to change.
-- Before calling `delete_expense`, show the exact entry with its date, description, and amount, then get confirmation. Set `confirmed` only after the user confirms that entry.
-- For payment names, use `rename_payment_option` to keep existing expense links. Archive an option when the user wants to retire it from new entries. Its historical expenses remain in the ledger.
+- Use the expense ID returned by the save for a clear reference like "change that to ₹200." If several entries could match, ask which one. Edit only the requested fields.
+- Show the entry's date, description, and amount before deleting it. Wait for confirmation of that entry before calling `delete_expense` with `confirmed: true`.
+- Use `rename_payment_option` to change a label while keeping its expense links. Archive a retired option to hide it from new entries and keep it in historical reports.

@@ -109,21 +109,21 @@ test('stdio tools persist expenses and preserve payment and retry semantics', as
   assert.equal(budget.month, today.slice(0, 7));
 });
 
-test('Kolkata month boundaries preserve historical budget limits', () => {
+test('Kolkata month boundaries preserve historical budget limits', async () => {
   let now = new Date('2026-06-30T18:29:59Z');
   const ledger = new Ledger(':memory:', 'Asia/Kolkata', () => now);
   try {
-    assert.equal(ledger.getMonthlyBudget().limitPaise, null);
-    ledger.setMonthlyBudget(2000000);
-    ledger.addExpense(coffee);
+    assert.equal((await ledger.getMonthlyBudget()).limitPaise, null);
+    await ledger.setMonthlyBudget(2000000);
+    await ledger.addExpense(coffee);
     now = new Date('2026-06-30T18:30:00Z');
-    assert.equal(ledger.getMonthlyBudget().limitPaise, 2000000);
-    ledger.setMonthlyBudget(2500000);
-    const june = ledger.getMonthlyBudget('2026-06');
+    assert.equal((await ledger.getMonthlyBudget()).limitPaise, 2000000);
+    await ledger.setMonthlyBudget(2500000);
+    const june = await ledger.getMonthlyBudget('2026-06');
     assert.equal(june.limitPaise, 2000000);
     assert.equal(june.remainingPaise, 1984975);
-    assert.equal(ledger.getMonthlyBudget().spentPaise, 0);
-    assert.deepEqual(ledger.addExpense(coffee).expense.date, '2026-06-30');
+    assert.equal((await ledger.getMonthlyBudget()).spentPaise, 0);
+    assert.deepEqual((await ledger.addExpense(coffee)).expense.date, '2026-06-30');
     assert.deepEqual(dateRange({ period: 'this_week' }, ledger.today()), { from: '2026-06-29', through: '2026-07-01' });
     assert.deepEqual(dateRange({ period: 'last_n_days', days: 2 }, ledger.today()), { from: '2026-06-30', through: '2026-07-01' });
   } finally {

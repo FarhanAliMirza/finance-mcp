@@ -1,45 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { z } from 'zod';
-import { isCalendarDate } from './dates.js';
-import { Ledger, LedgerError } from './ledger.js';
-
-const category = z.enum([
-  'Food', 'Travel', 'Utilities', 'Shopping', 'Medical', 'Subscription', 'Entertainment', 'Gift', 'Investment', 'Other',
-]);
-const description = z.string().trim().min(1).max(500);
-const id = z.string().trim().min(1).max(80);
-const date = z.string().refine(isCalendarDate, 'Use a valid YYYY-MM-DD date.');
-const month = z.string().refine(value => /^\d{4}-\d{2}$/.test(value) && isCalendarDate(`${value}-01`), 'Use YYYY-MM.');
-const paise = z.int().min(0).describe('INR in whole paise. ₹150 is 15000 paise.');
-const payment = {
-  paymentMethodId: id.nullish().describe('Top-level option ID. Null clears a payment on edit.'),
-  paymentSubMethodId: id.nullish().describe('Sub-method ID under the selected method. Null clears the sub-method on edit.'),
-};
-const expenseFields = {
-  amountPaise: paise.min(1),
-  category,
-  description,
-  date: date.optional().describe('Occurrence date in the ledger timezone. On create, defaults to today.'),
-  ...payment,
-};
-const range = z.discriminatedUnion('period', [
-  z.strictObject({ period: z.literal('today') }),
-  z.strictObject({ period: z.literal('this_week') }),
-  z.strictObject({ period: z.literal('this_month') }),
-  z.strictObject({ period: z.literal('last_n_days'), days: z.int().min(1).max(3660) }),
-  z.strictObject({ period: z.literal('custom'), from: date, through: date }),
-]).refine(value => value.period !== 'custom' || value.from <= value.through, 'Range start must be on or before its end.');
-const filters = {
-  range: range.describe('Required spending period. Current week starts Monday. Last N days includes today. Custom dates are inclusive.'),
-  category: category.optional(),
-  paymentMethodId: id.nullish().describe('Method ID includes its sub-methods. Null matches unspecified payments.'),
-  paymentSubMethodId: id.optional().describe('Filter to one sub-method.'),
-  descriptionContains: description.optional(),
-};
+import { Ledger } from './ledger.js';
+import { createFinanceServer } from './finance-tools.js';
 
 const configuredPath = process.env.FINANCE_DB_PATH;
 const dbPath = configuredPath === ':memory:'
@@ -48,84 +12,13 @@ const dbPath = configuredPath === ':memory:'
 if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
 
 const ledger = new Ledger(dbPath, process.env.FINANCE_TIMEZONE || 'Asia/Kolkata');
-const server = new McpServer({ name: 'finance-mcp', version: '1.0.0' });
-const read = { readOnlyHint: true, openWorldHint: false };
-const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
-const change = { ...write, destructiveHint: true };
-
-function register(name, description, inputSchema, annotations, run) {
-  server.registerTool(name, { description, inputSchema, annotations }, input => {
-    try {
-      const result = run(input);
-      return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
-    } catch (error) {
-      const known = error instanceof LedgerError;
-      if (!known) console.error('finance-mcp tool failure', name, error.code ?? error.name);
-      const result = {
-        code: known ? error.code : 'ledger_error',
-        message: known ? error.message : 'The ledger could not complete the operation.',
-      };
-      return { isError: true, content: [{ type: 'text', text: JSON.stringify(result) }] };
-    }
-  });
-}
-
-register('ledger_context', 'Get the ledger currency, timezone, current local date, and valid categories.', {}, read, () => ({
-  currency: 'INR', timeZone: ledger.timeZone, today: ledger.today(), categories: category.options,
-}));
-
-register('add_expense', 'Record an INR expense. Reuse the same request key and input after a timeout.', {
-  ...expenseFields,
-  paymentMethodId: id.nullable().describe('Payment method ID. Ask the user if missing. Use null only if the user explicitly chooses to skip.'),
-  requestKey: z.string().trim().min(1).max(128),
-}, { ...write, idempotentHint: true }, input => ledger.addExpense({
-  ...input, paymentSubMethodId: input.paymentSubMethodId ?? null,
-}));
-
-register('get_expense', 'Look up a single expense by its exact ID.', { id }, read,
-  ({ id }) => ledger.getExpense(id));
-
-register('list_expenses', 'List expenses in a required date range, most recent expense date first.', {
-  ...filters, limit: z.int().min(1).max(100).default(25), offset: z.int().min(0).default(0),
-}, read, input => ledger.listExpenses(input));
-
-register('summarize_expenses', 'Calculate exact INR totals and counts by category, payment method, and sub-method for a required date range.',
-  filters, read, input => ledger.summarizeExpenses(input));
-
-register('edit_expense', 'Change specified fields on an exact expense ID. Changing the method clears its old sub-method unless a new one is supplied.', {
-  id,
-  changes: z.strictObject(expenseFields).partial().refine(value => Object.keys(value).length > 0, 'Supply at least one field to edit.'),
-}, { ...change, idempotentHint: true }, ({ id, changes }) => ledger.editExpense(id, changes));
-
-register('delete_expense', 'Delete an exact expense ID after the user confirms that entry.', {
-  id, confirmed: z.literal(true).describe('Set true only after the user has confirmed deletion of the identified expense.'),
-}, change, ({ id }) => ledger.deleteExpense(id));
-
-register('get_monthly_budget', 'Check the applicable limit, spending, and remaining amount. Defaults to the current month.', {
-  month: month.optional(),
-}, read, ({ month }) => ledger.getMonthlyBudget(month));
-
-register('set_monthly_budget', 'Set the INR budget from the current month forward. Earlier months keep their previous limits.', {
-  amountPaise: paise,
-}, change, ({ amountPaise }) => ledger.setMonthlyBudget(amountPaise));
-
-register('list_payment_options', 'List available payment methods and sub-methods with their IDs. Include archived options for historical queries.', {
-  includeArchived: z.boolean().default(false),
-}, read, ({ includeArchived }) => ledger.listPaymentOptions(includeArchived));
-
-const paymentName = z.string().trim().min(1).max(80);
-register('add_payment_option', 'Add a payment method or a sub-method under an active parent method.', {
-  name: paymentName, parentId: id.optional(),
-}, write, ({ name, parentId }) => ledger.addPaymentOption(name, parentId));
-
-register('rename_payment_option', 'Rename a payment method or sub-method. Its ID and expense links are preserved.', {
-  id, name: paymentName,
-}, { ...change, idempotentHint: true }, ({ id, name }) => ledger.renamePaymentOption(id, name));
-
-register('archive_payment_option', 'Retire an option from new entries while keeping its historical expenses. Archiving a method also hides its children.', {
-  id,
-}, { ...change, idempotentHint: true }, ({ id }) => ledger.archivePaymentOption(id));
+let pending = Promise.resolve();
+const server = createFinanceServer(ledger, run => {
+  const operation = pending.then(run);
+  pending = operation.catch(() => {});
+  return operation;
+});
 
 const transport = new StdioServerTransport();
-server.onclose = () => ledger.close();
+server.onclose = () => { void pending.then(() => ledger.close()); };
 await server.connect(transport);

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Finance MCP</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app-config.js" defer></script>
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap head-row"><a href="/" class="wordmark">Finance MCP</a><button id="sign-out" class="quiet" hidden>Sign out</button></div>
+  </header>
+
+  <main class="wrap">
+    <section id="session" aria-labelledby="signin-heading">
+      <h1 id="signin-heading">Agent access</h1>
+      <p id="signin-status" role="status">Checking your session…</p>
+      <div id="signin"></div>
+    </section>
+
+    <section id="dashboard" aria-labelledby="keys-heading" hidden>
+      <h1 id="keys-heading">API keys</h1>
+      <p class="intro">Connect agents to your ledger. Each key expires after 90 days.</p>
+
+      <section class="connection" aria-labelledby="connect-heading">
+        <h2 id="connect-heading">MCP server URL</h2>
+        <div class="copy-row"><code id="endpoint"></code><button class="quiet" id="copy-endpoint">Copy URL</button></div>
+        <p>Add this URL and a key to your agent host’s MCP settings. Use the key as an Authorization bearer token.</p>
+      </section>
+
+      <div class="keys-heading"><h2>Active keys</h2><span id="key-count" class="count"></span></div>
+      <ul id="keys" class="keys"></ul>
+      <p id="empty" hidden>You haven’t created a key yet.</p>
+      <form id="create-key" class="create">
+        <div><label for="label">Key name</label><input id="label" name="label" maxlength="80" placeholder="T3 Code" required></div>
+        <button type="submit" id="create-button">Create key</button>
+      </form>
+
+      <section id="secret-panel" class="connection secret" aria-labelledby="secret-heading" hidden>
+        <h2 id="secret-heading" tabindex="-1">Your new API key</h2>
+        <p>Copy this key now. It’s shown only once.</p>
+        <div class="copy-row"><code id="secret"></code><button class="quiet" id="copy-secret">Copy key</button></div>
+        <button class="quiet" id="dismiss-secret">Done</button>
+      </section>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p>The old key stops working immediately.</p>
+      <div class="dialog-actions"><button class="quiet" value="cancel" autofocus>Cancel</button><button id="confirm-action" value="confirm"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>

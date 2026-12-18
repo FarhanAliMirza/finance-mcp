@@ -27,3 +27,53 @@ The ledger starts empty. Its initial payment methods are Cash, Credit, UPI, and 
 - “Add Google Pay under UPI.”
 
 Run `npm test` to exercise the stdio tools against a temporary ledger.
+
+## Railway deployment
+
+Deploy the repository root as the web service and attach a private PostgreSQL service. Set `DATABASE_URL` to the PostgreSQL service's private Railway reference, set `PORT=8080`, and set `APP_ORIGIN` to the HTTPS web origin. Use `/healthz` as the service health check. The hosted app initializes its PostgreSQL schema at startup. Keep the database off the public network.
+
+### Hosted sign-in and agent access
+
+Clerk handles dashboard sign-in, recovery and sign-out. The server checks [Clerk session tokens](https://clerk.com/docs/reference/backend/verify-token) locally. PostgreSQL holds the account links and agent key digests. The MCP endpoint works without Clerk.
+
+1. Set Clerk to restricted sign-up. Invite owners through Clerk. Use the same Clerk instance for both keys below.
+2. Set `CLERK_PUBLISHABLE_KEY` to the publishable key. Set `CLERK_JWT_KEY` to the PEM public key from the Clerk dashboard. The service accepts literal newlines or `\n`. It needs no Clerk secret key.
+3. Set `FINANCE_ENABLE_KEY_MANAGEMENT=true`. Start the service with `node src/hosted/start.js`. Use the exact `APP_ORIGIN`, including the port. Local tests can use HTTP on localhost or 127.0.0.1.
+4. Verify each owner's identity. Copy their user ID from Clerk. Run one command below with the same `DATABASE_URL` and `CLERK_PUBLISHABLE_KEY`. Replace the example IDs.
+
+```sh
+# Create a ledger for a new owner.
+node src/hosted/link-account.js user_Example123
+# Keep an existing ledger and its active keys.
+node src/hosted/link-account.js user_Example123 existing-account-id
+```
+
+For migration, use the exact ID from `finance.accounts`. Omitting it creates a separate ledger. An operator must link each account once. The server never matches accounts by email. It ignores old password and session tables. The migration leaves those tables intact.
+
+#### Dashboard sessions
+
+The dashboard sends a Clerk session token with each request to `/api/keys`. The server checks the signature, expiry, issuer and app origin. It looks up the issuer and user ID in `finance.dashboard_users`. GET lists active keys. POST requires a matching Origin header and creates, replaces or revokes a key.
+
+When Clerk rotates its signing key, update `CLERK_JWT_KEY` and restart the web service. A signed token can remain valid until it expires. To block dashboard access at once, remove the owner's link in `finance.dashboard_users`. Revoke agent keys separately.
+
+#### Connect an agent
+
+Create a key and copy it immediately to the MCP host's secret settings. Configure the hosted `/mcp` URL with `Authorization: Bearer <key>` on every request. Each account can have three active keys. Each key expires after 90 days. Replace or revoke keys in the dashboard. Signing out leaves agent connections active. Local stdio needs no credentials.
+
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database with permission to create roles, then run `npm test` to exercise the hosted protocol and account isolation. The hosted tests create synthetic rows in that database.
+
+### Daily backups and restore
+
+Deploy `ops/backup` as a separate Railway service, with that directory as the upload root. Set its cron schedule to `30 20 * * *` in UTC, and its restart policy to Never. Give it the PostgreSQL service's private `DATABASE_URL` and these private bucket references:
+
+| Service variable | Bucket variable |
+| --- | --- |
+| `BACKUP_BUCKET` | `BUCKET` |
+| `AWS_ENDPOINT_URL` | `ENDPOINT` |
+| `AWS_DEFAULT_REGION` | `REGION` |
+| `AWS_ACCESS_KEY_ID` | `ACCESS_KEY_ID` |
+| `AWS_SECRET_ACCESS_KEY` | `SECRET_ACCESS_KEY` |
+
+Each run checks the archive before upload and verifies the stored size. Archives are timestamped under `finance/`. The job keeps existing exports. Monitor the latest successful run and archive date.
+
+To test a restore, download an archive and run `sh ops/backup/restore.sh <archive>` with `RESTORE_DATABASE_URL` pointing to a fresh, private PostgreSQL database. The script revokes restored API keys. Check restored account links against current Clerk users and access decisions before reopening the dashboard. Start the app on the restored database to reapply its ledger grants, verify ledger contents in isolation, and issue fresh keys before allowing agents to connect.

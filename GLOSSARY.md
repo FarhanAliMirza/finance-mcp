@@ -4,6 +4,14 @@ Personal expense tracking records spending and shows how it compares with a mont
 
 ## Language
 
+**Account**
+
+A **Ledger owner's** identity in the hosted service. Agents using the same **Account** use the same **Ledger**.
+
+**API key**
+
+A revocable credential an agent connection uses to access an **Account** and its **Ledger**. A key expires 90 days after creation, and an **Account** can have up to three active keys.
+
 **Expense**
 
 A recorded outflow of money in INR with an amount, a category, a description, and an **Expense date**. An **Expense** can have one **Payment method** and an optional **Payment sub-method** under it.
@@ -15,6 +23,10 @@ The local calendar date on which an **Expense** occurred. It determines which sp
 **Ledger**
 
 A person's collection of recorded **Expenses**.
+
+**Ledger owner**
+
+The person whose **Expenses** and **Monthly budget** the **Ledger** records. Agents use the ledger on the owner's behalf.
 
 **Monthly budget**
 
