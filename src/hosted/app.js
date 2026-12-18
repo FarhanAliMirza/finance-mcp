@@ -1,3 +1,4 @@
+import { ledgerRoutes } from './routes.js';
 import express from 'express';
 import helmet from 'helmet';
 import { clerkIssuer, installAuth } from './auth.js';
@@ -17,15 +18,17 @@ const keyAction = z.discriminatedUnion('action', [
 
 export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManagementEnabled = false }) {
   origin = new URL(origin).origin;
-  const issuer = keyManagementEnabled && publishableKey && jwtKey ? clerkIssuer(publishableKey) : null;
+  const issuer = publishableKey && jwtKey ? clerkIssuer(publishableKey) : null;
   const clerk = issuer ? [issuer, 'https://challenges.cloudflare.com'] : [];
   const app = express();
   app.disable('x-powered-by');
   app.set('etag', false);
   const json = express.json({ limit: '24kb' });
   app.use(helmet({ contentSecurityPolicy: { directives: {
-    scriptSrc: ["'self'", ...clerk],
-    connectSrc: ["'self'", ...clerk, ...(issuer ? ['https://*.protect.clerk.com', 'https://clerk-telemetry.com'] : [])],
+    scriptSrc: ["'self'", ...clerk, ...(issuer ? ['https://cdn.protect.clerk.com', 'https://*.client.protect.clerk.com'] : [])],
+    connectSrc: ["'self'", ...clerk, ...(issuer ? [
+      'https://*.protect.clerk.com', 'https://*.client.protect.clerk.com:992', 'https://clerk-telemetry.com',
+    ] : [])],
     imgSrc: ["'self'", 'data:', ...(issuer ? [issuer, 'https://img.clerk.com'] : [])],
     frameSrc: issuer ? clerk : ["'none'"], frameAncestors: ["'none'"],
     workerSrc: ["'self'", 'blob:'],
@@ -34,7 +37,11 @@ export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManag
 
   app.get('/healthz', async (_req, res) => {
     await pool.query('SELECT 1');
-    res.json({ status: 'ok', keyManagementEnabled: Boolean(issuer) });
+    res.json({ status: 'ok', keyManagementEnabled: Boolean(issuer && keyManagementEnabled) });
+  });
+  app.get('/skills/finance-ledger/SKILL.md', (_req, res) => {
+    const skill = new URL('../../.agents/skills/finance-ledger/SKILL.md', import.meta.url);
+    res.type('text/markdown').sendFile(fileURLToPath(skill), { dotfiles: 'allow' });
   });
   app.get('/app-config.js', (_req, res) => {
     res.set('Cache-Control', 'no-store').type('js').send(`window.financeConfig = ${JSON.stringify({
@@ -44,6 +51,11 @@ export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManag
   });
 
   installAuth(app, pool, origin, issuer, jwtKey);
+  app.use('/api/ledger', json, ledgerRoutes(pool));
+  app.use('/api/keys', (_req, res, next) => {
+    if (!keyManagementEnabled) return res.status(503).json({ message: 'Key management is paused.' });
+    next();
+  });
   app.get('/api/keys', async (_req, res) => {
     return res.json(await listKeys(pool, res.locals.accountId));
   });
@@ -80,7 +92,7 @@ export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManag
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
     if (error instanceof LedgerError) {
-      return res.status(error.code === 'key_not_found' ? 404 : 409).json({ message: error.message });
+      return res.status(error.code.endsWith('_not_found') ? 404 : 409).json({ code: error.code, message: error.message });
     }
     if (error.status === 400 || error.status === 413) return res.sendStatus(error.status);
     console.error('finance-mcp request failed', req.method, error.code ?? error.name);

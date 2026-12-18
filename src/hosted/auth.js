@@ -26,10 +26,10 @@ export function installAuth(app, pool, origin, issuer, jwtKey) {
   if (!origin.startsWith('https:') && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) {
     throw new Error('APP_ORIGIN requires HTTPS outside localhost.');
   }
-  app.use('/api/keys', async (req, res, next) => {
+  app.use(['/api/keys', '/api/ledger'], async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
-    if (!issuer) return res.status(503).json({ message: 'Key management is paused.' });
-    if (req.method === 'POST' && req.get('Origin') !== origin) return res.sendStatus(403);
+    if (!issuer) return res.status(503).json({ message: 'Sign-in is unavailable.' });
+    if (!['GET', 'HEAD'].includes(req.method) && req.get('Origin') !== origin) return res.sendStatus(403);
     const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(req.get('Authorization'))?.[1];
     const claims = token && await verifyToken(token, { jwtKey, authorizedParties: [origin] }).catch(() => null);
     // Clerk also accepts template tokens. Only a session token can open the dashboard.

@@ -127,28 +127,48 @@ function statements(client) {
   };
 }
 
-export class HostedLedger extends LedgerStore {
-  constructor(pool, accountId, authorization, clock) {
+export class DashboardLedger extends LedgerStore {
+  constructor(pool, accountId, clock) {
     const connection = new AsyncLocalStorage();
     super({ prepare: sql => statements(connection.getStore()).prepare(sql) }, 'Asia/Kolkata', clock, 'account_id, effective_month');
     this.connection = connection;
     this.pool = pool;
     this.accountId = accountId;
-    this.authorization = authorization;
   }
 
-  execute(work) {
+  execute(work, verify) {
     return transaction(this.pool, async client => {
       await lockAccount(client, this.accountId);
-      if (await authenticateKey(client, this.authorization) !== this.accountId) {
-        throw new LedgerError('invalid_key', 'This API key is no longer active.');
-      }
+      if (verify) await verify(client);
       await scopeLedger(client, this.accountId);
       return this.connection.run(client, work);
     });
   }
 
+  async dailySpending(filters) {
+    const { where, values } = await this.expenseQuery(filters);
+    return this.db.prepare(`
+      SELECT expense_date AS date, sum(amount_paise) AS "totalPaise"
+      FROM expenses WHERE ${where} GROUP BY expense_date ORDER BY expense_date
+    `).all(...values);
+  }
+
   transaction(work) {
     return work();
+  }
+}
+
+export class HostedLedger extends DashboardLedger {
+  constructor(pool, accountId, authorization, clock) {
+    super(pool, accountId, clock);
+    this.authorization = authorization;
+  }
+
+  execute(work) {
+    return super.execute(work, async client => {
+      if (await authenticateKey(client, this.authorization) !== this.accountId) {
+        throw new LedgerError('invalid_key', 'This API key is no longer active.');
+      }
+    });
   }
 }

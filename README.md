@@ -38,7 +38,7 @@ Clerk handles dashboard sign-in, recovery and sign-out. The server checks [Clerk
 
 1. Set Clerk to restricted sign-up. Invite owners through Clerk. Use the same Clerk instance for both keys below.
 2. Set `CLERK_PUBLISHABLE_KEY` to the publishable key. Set `CLERK_JWT_KEY` to the PEM public key from the Clerk dashboard. The service accepts literal newlines or `\n`. It needs no Clerk secret key.
-3. Set `FINANCE_ENABLE_KEY_MANAGEMENT=true`. Start the service with `node src/hosted/start.js`. Use the exact `APP_ORIGIN`, including the port. Local tests can use HTTP on localhost or 127.0.0.1.
+3. Set `FINANCE_ENABLE_KEY_MANAGEMENT=true` to allow owners to manage agent keys. Linked owners can use the ledger even when this flag is off. Start the service with `node src/hosted/start.js`. Use the exact `APP_ORIGIN`, including the port. Local tests can use HTTP on localhost or 127.0.0.1.
 4. Verify each owner's identity. Copy their user ID from Clerk. Run one command below with the same `DATABASE_URL` and `CLERK_PUBLISHABLE_KEY`. Replace the example IDs.
 
 ```sh
@@ -50,9 +50,17 @@ node src/hosted/link-account.js user_Example123 existing-account-id
 
 For migration, use the exact ID from `finance.accounts`. Omitting it creates a separate ledger. An operator must link each account once. The server never matches accounts by email. It ignores old password and session tables. The migration leaves those tables intact.
 
+#### Use the dashboard
+
+Open `APP_ORIGIN` and sign in with the linked Clerk account. Overview shows monthly spending and the remaining budget. Select a category or payment method to see its expenses. Choose Add expense to record a purchase. Open an expense to edit or delete it.
+
+Use Budget to review past months or change the current limit. Open the account menu for Payment methods. The dashboard and connected agents share the hosted ledger. The local SQLite ledger stays separate.
+
+Open Agent to copy the MCP server URL and manage API keys. Copy the JSON template if your host supports `mcpServers`. Replace `YOUR_API_KEY` in your host's secret settings. Use Copy Markdown or download the skill. Save it as `finance-ledger/SKILL.md` in your agent's skills directory.
+
 #### Dashboard sessions
 
-The dashboard sends a Clerk session token with each request to `/api/keys`. The server checks the signature, expiry, issuer and app origin. It looks up the issuer and user ID in `finance.dashboard_users`. GET lists active keys. POST requires a matching Origin header and creates, replaces or revokes a key.
+The dashboard sends a Clerk session token with each request to `/api/ledger` and `/api/keys`. The server checks the signature, expiry, issuer and app origin. It looks up the issuer and user ID in `finance.dashboard_users`. POST, PATCH and PUT require a matching Origin header. The ledger routes share validation and operations with MCP. Only agent connections need an API key.
 
 When Clerk rotates its signing key, update `CLERK_JWT_KEY` and restart the web service. A signed token can remain valid until it expires. To block dashboard access at once, remove the owner's link in `finance.dashboard_users`. Revoke agent keys separately.
 

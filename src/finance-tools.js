@@ -39,9 +39,6 @@ const filters = {
 
 export function createFinanceServer(ledger, execute = run => run()) {
   const server = new McpServer({ name: 'finance-mcp', version: '1.0.0' });
-  const read = { readOnlyHint: true, openWorldHint: false };
-  const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
-  const change = { ...write, destructiveHint: true };
 
   function register(name, description, inputSchema, annotations, run) {
     server.registerTool(name, { description, inputSchema, annotations }, async input => {
@@ -60,6 +57,14 @@ export function createFinanceServer(ledger, execute = run => run()) {
     });
   }
 
+  registerOperations(ledger, register);
+  return server;
+}
+
+export function registerOperations(ledger, register) {
+  const read = { readOnlyHint: true, openWorldHint: false };
+  const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+  const change = { ...write, destructiveHint: true };
   register('ledger_context', 'Get the ledger currency, timezone, current local date, and valid categories.', {}, read, () => ({
     currency: 'INR', timeZone: ledger.timeZone, today: ledger.today(), categories: category.options,
   }));
@@ -116,5 +121,4 @@ export function createFinanceServer(ledger, execute = run => run()) {
     id,
   }, { ...change, idempotentHint: true }, ({ id }) => ledger.archivePaymentOption(id));
 
-  return server;
 }

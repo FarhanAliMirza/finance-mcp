@@ -1,6 +1,7 @@
 ﻿import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createHostedApp } from '../src/hosted/app.js';
 import { clerkIssuer, linkAccount } from '../src/hosted/auth.js';
@@ -21,15 +22,25 @@ function session(sub, overrides = {}, cat = 'cl_B7d4PD111AAA') {
   return data + '.' + sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url');
 }
 
-async function serve(t, pool) {
-  const server = createHostedApp({ pool, origin, publishableKey, jwtKey, keyManagementEnabled: true }).listen(0, '127.0.0.1');
+async function serve(t, pool, keyManagementEnabled = true) {
+  const server = createHostedApp({ pool, origin, publishableKey, jwtKey, keyManagementEnabled }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
-  return (path, token, body, caller = origin) => fetch('http://127.0.0.1:' + server.address().port + path, {
-    method: body ? 'POST' : 'GET', body: JSON.stringify(body),
+  return (path, token, body, caller = origin, method = body ? 'POST' : 'GET') => fetch('http://127.0.0.1:' + server.address().port + path, {
+    method, body: JSON.stringify(body),
     headers: { Origin: caller, 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
   });
 }
+
+test('Agent serves the repository skill as Markdown without exposing other files', async t => {
+  const request = await serve(t, {}, false);
+  const response = await request('/skills/finance-ledger/SKILL.md');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/markdown/);
+  const source = new URL('../.agents/skills/finance-ledger/SKILL.md', import.meta.url);
+  assert.equal(await response.text(), await readFile(source, 'utf8'));
+  assert.equal((await request('/.agents/skills/finance-ledger/SKILL.md')).status, 404);
+});
 
 test('dashboard checks Clerk signatures, session claims and request origin', async t => {
   assert.throws(() => createHostedApp({ origin: 'http://finance.example' }), /HTTPS/);
@@ -42,12 +53,51 @@ test('dashboard checks Clerk signatures, session claims and request origin', asy
   }
   assert.equal((await request('/api/keys', session(id, {}, 'cl_B7d4PD222AAA'))).status, 401);
   assert.equal((await request('/api/keys', valid + 'x')).status, 401);
+  assert.equal((await request('/api/ledger/context', valid + 'x')).status, 401);
+  assert.equal((await request('/api/ledger/budget', valid, {}, 'https://other.example', 'PUT')).status, 403);
   assert.equal((await request('/api/keys', valid, {}, 'https://other.example')).status, 403);
   assert.equal((await request('/mcp', valid)).status, 401);
   assert.equal((await request('/api/login', valid, {})).status, 404);
   const config = await (await request('/app-config.js')).text();
   assert.ok(config.includes(publishableKey));
   assert.ok(!config.includes('PUBLIC KEY'));
+});
+
+test('linked owners can use their ledger with key management off', { skip: !process.env.TEST_DATABASE_URL }, async t => {
+  const pool = database(process.env.TEST_DATABASE_URL);
+  t.after(() => pool.end());
+  await migrate(pool);
+  const request = await serve(t, pool, false);
+  const a = subject(), b = subject();
+  const token = session(a), other = session(b);
+  const path = '/api/ledger/expenses';
+  assert.equal((await request('/api/ledger/context', token)).status, 403);
+  await linkAccount(pool, issuer, a);
+  await linkAccount(pool, issuer, b);
+  assert.equal((await request('/api/keys', token)).status, 503);
+  const catalog = await request('/api/ledger/payment-options', token);
+  assert.equal(catalog.headers.get('cache-control'), 'no-store');
+  assert.equal((await catalog.json()).options.length, 4);
+  const data = { amountPaise: 15025, category: 'Food', description: 'Coffee', requestKey: randomUUID(), paymentMethodId: 'upi' };
+  assert.equal((await request(path, token, { ...data, accountId: b })).status, 400);
+  const { expense } = await (await request(path, token, data)).json();
+  assert.equal((await (await request(path, token, data)).json()).replayed, true);
+  const item = path + '/' + expense.id;
+  const edit = { changes: { amountPaise: 20000 } };
+  assert.equal((await request(item, other)).status, 404);
+  assert.equal((await request(item, other, edit, origin, 'PATCH')).status, 404);
+  assert.equal((await request(item + '/delete', other, { confirmed: true })).status, 404);
+  assert.equal((await request(item, token, edit, origin, 'PATCH')).status, 200);
+  const range = { period: 'this_month' };
+  const summary = async user => (await request(path + '/summary', user, { range })).json();
+  assert.equal((await summary(token)).totalPaise, 20000);
+  assert.equal((await summary(other)).totalPaise, 0);
+  const daily = async user => (await request(path + '/summary?daily=true', user, { range })).json();
+  assert.deepEqual((await daily(token)).daily, [{ date: expense.date, totalPaise: 20000 }]);
+  assert.deepEqual((await daily(other)).daily, []);
+  assert.equal((await request(item + '/delete', token, {})).status, 400);
+  assert.equal((await request(item + '/delete', token, { confirmed: true })).status, 200);
+  assert.equal((await request(path, token, data)).status, 409);
 });
 
 test('only linked Clerk users manage local keys for their own ledger', { skip: !process.env.TEST_DATABASE_URL }, async t => {

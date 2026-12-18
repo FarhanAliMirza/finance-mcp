@@ -1,21 +1,28 @@
+@font-face {
+  font-family: Inter;
+  src: url('/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
-  --paper: #f2f5f2;
-  --ink: #23352a;
-  --muted: #4d5d50;
-  --line: #c9d1c3;
-  --panel: #ecefe4;
-  --green: #255338;
-  --white: #fffef7;
-  font: 16px/1.52 "Segoe UI", sans-serif;
+  --paper: #fff;
+  --ink: #161923;
+  --muted: #606676;
+  --line: #e2e5eb;
+  --panel: #f5f6fa;
+  --accent: #304fce;
+  --white: #fff;
+  font: 15px/1.5 Inter, "Segoe UI", sans-serif;
   color: var(--ink);
   background: var(--paper);
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-::selection { color: var(--white); background: var(--green); }
-:focus-visible { outline: 3px solid #906718; outline-offset: 3px; }
+::selection { color: var(--white); background: var(--accent); }
+:focus-visible { outline: 3px solid #4162de; outline-offset: 3px; }
 body { margin: 0; }
 .wrap { width: min(100% - 2.5rem, 46rem); margin-inline: auto; }
 .masthead { border-bottom: 1px solid var(--line); }
@@ -24,7 +31,7 @@ body { margin: 0; }
 .wordmark:hover { text-decoration: underline; }
 main { padding-block: clamp(2rem, 7vw, 4rem); }
 h1, h2, p { margin: 0; }
-h1 { font: 500 clamp(2.75rem, 7vw, 4.25rem)/1.02 Georgia, serif; letter-spacing: -.035em; }
+h1 { font: 640 2rem/1.22 Inter, sans-serif; letter-spacing: -.035em; }
 h2 { font-size: 1.125rem; line-height: 1.25; }
 p { max-width: 64ch; color: var(--muted); }
 .intro, #signin-status { margin-top: .65rem; }
@@ -34,11 +41,11 @@ p { max-width: 64ch; color: var(--muted); }
 .copy-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 code { overflow-wrap: anywhere; font-size: .875rem; }
 button, input { font: inherit; }
-button { border: 1px solid var(--green); border-radius: .4rem; padding: .55rem .85rem; color: var(--white); background: var(--green); min-height: 2.75rem; cursor: pointer; white-space: nowrap; }
-button:hover { background: #194429; }
+button { border: 1px solid var(--accent); border-radius: .4rem; padding: .55rem .85rem; color: var(--white); background: var(--accent); min-height: 2.75rem; cursor: pointer; overflow-wrap: anywhere; font-weight: 550; }
+button:hover { background: #213ca7; }
 button:disabled { opacity: .58; cursor: default; }
-.quiet { background: transparent; color: var(--green); border-color: var(--line); }
-.quiet:hover { background: #dbe6d6; }
+.quiet { background: transparent; color: var(--accent); border-color: var(--line); }
+.quiet:hover { background: #eff2ff; }
 .keys-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; border-bottom: 1px solid var(--line); padding-bottom: .65rem; }
 .count { font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .keys { list-style: none; margin: 0; padding: 0; }
@@ -50,14 +57,14 @@ button:disabled { opacity: .58; cursor: default; }
 .create { display: flex; gap: .7rem; align-items: end; margin-top: 1.1rem; }
 .create div { flex: 1; max-width: 22rem; }
 label { display: block; font-weight: 650; margin-bottom: .3rem; }
-input { width: 100%; min-height: 2.75rem; padding: .5rem .7rem; background: var(--white); color: var(--ink); border: 1px solid #849485; border-radius: .4rem; }
+input { width: 100%; min-height: 2.75rem; padding: .5rem .7rem; background: var(--white); color: var(--ink); border: 1px solid #b2b9ca; border-radius: .4rem; }
 input::placeholder { color: var(--muted); }
 .secret { margin-block: 1.25rem .75rem; }
 .secret #dismiss-secret { justify-self: start; }
 .status { margin-top: .75rem; }
-.status[data-error] { color: #8e2e24; }
+.status[data-error] { color: #a13226; }
 dialog { width: min(100% - 2rem, 25rem); padding: 1.25rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: .75rem; }
-dialog::backdrop { background: #23352a80; }
+dialog::backdrop { background: #12172866; }
 dialog p { margin-block: .5rem 1rem; }
 .dialog-actions { justify-content: end; }
 @media (max-width: 30rem) {

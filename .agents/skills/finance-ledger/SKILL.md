@@ -1,6 +1,6 @@
 ---
 name: finance-ledger
-description: Log and correct expenses, check spending and budgets, or manage payment methods in the local finance-mcp ledger.
+description: Log and correct expenses, check spending and budgets, or manage payment methods in the connected finance-mcp ledger.
 ---
 
 # Finance ledger

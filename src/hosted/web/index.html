@@ -6,46 +6,92 @@
   <meta name="referrer" content="no-referrer">
   <title>Finance MCP</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/ledger.css">
   <script src="/app-config.js" defer></script>
-  <script src="/dashboard.js" defer></script>
+  <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
   <header class="masthead">
-    <div class="wrap head-row"><a href="/" class="wordmark">Finance MCP</a><button id="sign-out" class="quiet" hidden>Sign out</button></div>
+    <div class="wrap head-row">
+      <a href="/" class="wordmark"><svg viewBox="0 0 30 30" aria-hidden="true"><path fill="currentColor" d="M2 5h26l-4 5H2zm0 8h20l-4 5H2zm0 8h14l-4 5H2z"/></svg>Finance MCP</a>
+      <div id="tools" hidden>
+        <button id="add"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14"/></svg>Add expense</button>
+        <details id="account"><summary aria-label="Account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></summary>
+          <div><a href="?view=payments">Payment methods</a><button id="sign-out" class="quiet">Sign out</button></div>
+        </details>
+      </div>
+      <nav id="nav" hidden aria-label="Ledger">
+        <a href="?view=overview">Overview</a><a href="?view=expenses">Expenses</a><a href="?view=budget">Budget</a><a href="?view=agent">Agent</a>
+      </nav>
+    </div>
   </header>
 
   <main class="wrap">
     <section id="session" aria-labelledby="signin-heading">
-      <h1 id="signin-heading">Agent access</h1>
+      <h1 id="signin-heading">Sign in to your ledger</h1>
       <p id="signin-status" role="status">Checking your session…</p>
       <div id="signin"></div>
     </section>
 
+    <div id="notice" role="status"></div>
+    <section id="ledger" hidden></section>
+    <dialog id="editor" aria-labelledby="editor-title"></dialog>
     <section id="dashboard" aria-labelledby="keys-heading" hidden>
-      <h1 id="keys-heading">API keys</h1>
-      <p class="intro">Connect agents to your ledger. Each key expires after 90 days.</p>
+      <h1 id="keys-heading">Agent</h1>
+      <span id="copy-result" role="status"></span>
+      <p class="intro">Connect your agent to this ledger to record expenses and check spending.</p>
 
-      <section class="connection" aria-labelledby="connect-heading">
-        <h2 id="connect-heading">MCP server URL</h2>
+      <div class="setup">
+      <div>
+      <section aria-labelledby="connect-heading">
+        <h2 id="connect-heading">MCP server</h2>
+        <p>Add a remote MCP server named <code>finance-mcp</code>. Select Streamable HTTP and paste this URL.</p>
         <div class="copy-row"><code id="endpoint"></code><button class="quiet" id="copy-endpoint">Copy URL</button></div>
-        <p>Add this URL and a key to your agent host’s MCP settings. Use the key as an Authorization bearer token.</p>
+        <details class="preview">
+          <summary>JSON configuration</summary>
+          <p>For hosts that use <code>mcpServers</code>, replace <code>YOUR_API_KEY</code> with a secret in your host's settings.</p>
+          <div class="copy-row"><pre id="config-json" tabindex="0"></pre>
+            <button class="quiet" id="copy-config">Copy JSON</button></div>
+        </details>
+        <p role="status" id="server-status"></p>
       </section>
 
-      <div class="keys-heading"><h2>Active keys</h2><span id="key-count" class="count"></span></div>
+      <section aria-labelledby="skill-heading">
+        <h2 id="skill-heading">Finance ledger skill</h2>
+        <p>Save the Markdown as <code>finance-ledger/SKILL.md</code> in your agent's skills directory.</p>
+        <div class="copy-row"><code>SKILL.md</code><div class="key-actions">
+          <a href="/skills/finance-ledger/SKILL.md" download="SKILL.md" id="skill-link">Download SKILL.md</a>
+          <button class="quiet" id="copy-skill" disabled>Copy Markdown</button></div></div>
+        <details class="preview" id="skill-preview">
+          <summary>Preview Markdown</summary>
+          <pre id="skill-text" tabindex="0"></pre>
+        </details>
+        <p role="status" id="skill-status"></p>
+        <button type="button" class="quiet" id="retry-skill" hidden>Retry loading skill</button>
+      </section>
+      </div>
+      <section aria-labelledby="api-heading">
+      <div class="keys-heading"><h2 id="api-heading">API keys</h2><span id="key-count" class="count"></span></div>
+      <p>Set the <code>Authorization</code> header to <code>Bearer YOUR_API_KEY</code>. Each key grants access to this ledger for 90 days.</p>
+      <p id="key-error" role="alert"></p>
+      <button class="quiet" id="retry-keys" hidden>Retry</button>
       <ul id="keys" class="keys"></ul>
-      <p id="empty" hidden>You haven’t created a key yet.</p>
+      <p id="empty" hidden>No active keys.</p>
       <form id="create-key" class="create">
         <div><label for="label">Key name</label><input id="label" name="label" maxlength="80" placeholder="T3 Code" required></div>
-        <button type="submit" id="create-button">Create key</button>
+        <button type="submit" id="create-button" disabled>Create API key</button>
       </form>
 
       <section id="secret-panel" class="connection secret" aria-labelledby="secret-heading" hidden>
         <h2 id="secret-heading" tabindex="-1">Your new API key</h2>
-        <p>Copy this key now. It’s shown only once.</p>
+        <p>Copy this key now. It's shown only once.</p>
         <div class="copy-row"><code id="secret"></code><button class="quiet" id="copy-secret">Copy key</button></div>
-        <button class="quiet" id="dismiss-secret">Done</button>
+        <div class="copy-row"><code>Bearer YOUR_API_KEY</code><button class="quiet" id="copy-bearer">Copy authorization header value</button></div>
+        <button class="quiet" id="dismiss-secret">Dismiss API key</button>
       </section>
       <p id="status" class="status" role="status" aria-live="polite"></p>
+      </section>
+      </div>
     </section>
   </main>
 
