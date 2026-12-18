@@ -36,55 +36,97 @@ function monthQuery(month, currentMonth) {
   return { range: { period: 'custom', from: month + '-01', through: end.toISOString().slice(0,10) } };
 }
 
-function bindChart(summary) {
-  const { daily, from, through, totalPaise } = summary;
-  const days = Number(through.slice(-2));
-  const totals = new Map(daily.map(row => [row.date, row.totalPaise]));
-  const ceiling = Math.max(totalPaise, 1);
-  const values = [0];
-  for (let day = 1; day <= days; day++) {
-    const key = from.slice(0,8) + String(day).padStart(2,'0');
-    values.push(values.at(-1) + (totals.get(key) ?? 0));
+const categoryColors = {
+  Food: '#df7738', Travel: '#138c83', Utilities: '#8960c6', Shopping: '#3855cd',
+  Medical: '#ce476b', Subscription: '#477999', Entertainment: '#d6a024',
+  Gift: '#aa538e', Investment: '#66843c', Other: '#717988', Remaining: '#83cda3',
+};
+
+function percent(amount, total) {
+  const share = amount / total * 100;
+  if (amount > 0 && share < 0.1) return '<0.1%';
+  if (amount < total && share > 99.9) return '>99.9%';
+  return Number(share.toFixed(1)) + '%';
+}
+
+function categoryChart(summary, limit, select, openBudget) {
+  const categories = [...summary.byCategory].sort((a, b) => b.totalPaise - a.totalPaise);
+  const withinBudget = limit > 0 && summary.totalPaise <= limit;
+  const remaining = withinBudget ? limit - summary.totalPaise : 0;
+  const canSwitch = remaining > 0 && summary.totalPaise > 0;
+  let useBudget = withinBudget;
+  let total = useBudget ? limit : summary.totalPaise;
+  if (remaining > 0) categories.push({ category: 'Remaining', totalPaise: remaining });
+  const chart = el('categories');
+  function ring(items, denominator, hidden = false) {
+    let offset = 0;
+    const slices = items.map(({ category, totalPaise }, i) => {
+      const size = totalPaise / denominator * 100;
+      const gap = items.length === 1 ? 0 : Math.min(.55, size / 8);
+      const start = offset + gap / 2;
+      offset += size;
+      return `<circle data-index="${i}" cx="60" cy="60" r="50" pathLength="100"
+        stroke="${categoryColors[category]}" stroke-dasharray="${size - gap} 100" stroke-dashoffset="-${start}"/>`;
+    });
+    return `<svg class="${hidden ? 'inactive' : ''}" viewBox="0 0 120 120" fill="none" stroke-width="17">${slices.join('')}</svg>`;
   }
-  const points = values.slice(1).map((v,i) => [i * 600 / Math.max(1, days - 1), 130 - 120 * v / ceiling]);
-  if (days === 1) points.push([600, points[0][1]]);
-  const line = points.map(([x,y],i) => i ? `H${x}V${y}` : `M${x} ${y}`).join('');
-  const ticks = Array.from({ length: Math.min(days, 5) }, (_,i) =>
-    Math.round(1 + i * (days - 1) / Math.max(1, Math.min(days,5) - 1)));
-  el('trend').innerHTML = `
-    <figcaption>Running total <output id="reading" aria-live="off"></output></figcaption>
-    <div class="plot">
-    <svg viewBox="0 0 600 136" preserveAspectRatio="none" aria-hidden="true">
-      <path class="guide" d="M0 10H600M0 70H600M0 130H600"/>
-      <path fill="#e9eeff" d="${line}V130H0Z"/>
-      <path class="trace" d="${line}"/>
-    </svg>
-    <input type="range" aria-label="Day of month" min="1" max="${days}" value="${days}" id="day">
-    </div>
-    <div class="ticks">${ticks.map(d => `<span>${d === 1 ? date(from,{day:'numeric',month:'short'}) : d}</span>`).join('')}</div>`;
-  const slider = el('day');
-  function read() {
-    const day = Number(slider.value);
-    const label = date(from.slice(0,8) + String(day).padStart(2,'0'), {day:'numeric',month:'short'});
-    const text = label + ' · ' + money(values[day]);
-    slider.setAttribute('aria-valuetext', text);
-    el('reading').textContent = text;
-    const position = days === 1 ? 100 : points[day - 1][0] / 6;
-    slider.parentElement.style.setProperty('--day', position + '%');
-    slider.parentElement.style.setProperty('--level', points[day - 1][1] / 136 * 100 + '%');
+  chart.innerHTML = `<div class="between"><h2 id="chart-title">${withinBudget ? 'Monthly budget' : 'Share of spending'}</h2>
+    ${canSwitch ? `<div class="chart-mode" role="group" aria-label="Calculate percentages by">
+      <button aria-pressed="true">Budget</button><button aria-pressed="false">Spending</button>
+    </div>` : ''}</div>
+    <div class="distribution">
+      <div class="wheel" aria-hidden="true">
+        ${ring(categories, total)}
+        ${canSwitch ? ring(categories.slice(0, -1), summary.totalPaise, true) : ''}
+        <div><strong id="share"></strong><span id="share-name"></span></div>
+      </div>
+      <div class="legend">${categories.map(({category, totalPaise}, i) => `
+        <button class="group category" data-index="${i}">
+          <span class="swatch" style="background:${categoryColors[category]}"></span>
+          <span>${escape(category)}</span><span dir="ltr">${escape(percent(totalPaise, total))}</span>
+          <strong dir="ltr">${money(totalPaise)}</strong>
+        </button>`).join('')}
+      </div>
+    </div>`;
+  const arcs = chart.querySelectorAll('circle');
+  function highlight(index) {
+    const item = index == null && useBudget
+      ? { category: 'Remaining', totalPaise: remaining }
+      : categories[index ?? 0];
+    el('share').textContent = percent(item.totalPaise, total);
+    el('share-name').textContent = item.category;
+    arcs.forEach(arc => arc.classList.toggle('dim', index != null && index !== Number(arc.dataset.index)));
   }
-  slider.oninput = read;
-  slider.onpointermove = event => {
-    if (event.pointerType !== 'mouse') return;
-    const bounds = slider.getBoundingClientRect();
-    const x = (event.clientX - bounds.left) / bounds.width;
-    slider.value = 1 + Math.round((getComputedStyle(slider).direction === 'rtl' ? 1-x : x) * (slider.max - 1));
-    read();
-  };
-  slider.onpointerleave = () => {
-    if (!slider.matches(':focus-visible')) { slider.value = slider.max; read(); }
-  };
-  read();
+  highlight(null);
+  const modes = chart.querySelectorAll('.chart-mode button');
+  modes.forEach((button, i) => {
+    button.onclick = () => {
+      if (button.getAttribute('aria-pressed') === 'true') return;
+      useBudget = i === 0;
+      total = useBudget ? limit : summary.totalPaise;
+      el('chart-title').textContent = useBudget ? 'Monthly budget' : 'Share of spending';
+      modes.forEach(mode => mode.setAttribute('aria-pressed', mode === button));
+      chart.querySelectorAll('.wheel svg').forEach((svg, j) => svg.classList.toggle('inactive', i !== j));
+      chart.querySelectorAll('.category').forEach((row, j) => {
+        const item = categories[j];
+        const excluded = !useBudget && item.category === 'Remaining';
+        row.classList.toggle('excluded', excluded);
+        if (!excluded) row.querySelector('span[dir]').textContent = percent(item.totalPaise, total);
+      });
+      highlight(null);
+    };
+  });
+  const hover = matchMedia('(hover: hover) and (pointer: fine)');
+  for (const target of chart.querySelectorAll('[data-index]')) {
+    const index = Number(target.dataset.index);
+    target.onpointerenter = event => {
+      if (hover.matches && event.pointerType !== 'touch') highlight(index);
+    };
+    target.onpointerleave = () => highlight(null);
+    target.onfocus = () => highlight(index);
+    target.onblur = () => highlight(null);
+    target.onclick = categories[index].category === 'Remaining' ? openBudget : () => select(categories[index].category);
+  }
 }
 
 function paise(raw) {
@@ -217,7 +259,7 @@ export function openLedger(api, loadAgent) {
       const home = view === 'overview';
       const query = home ? monthQuery(month, today()) : filters;
       const [summary, list, budget] = await Promise.all([
-        api(home ? '/expenses/summary?daily=true' : '/expenses/summary', query), api('/expenses/query', { ...query, limit: home ? 5 : 25 }),
+        api('/expenses/summary', query), api('/expenses/query', { ...query, limit: home ? 5 : 25 }),
         home && api('/budget' + (month ? '?month=' + month : '')),
       ]);
       if (id !== generation) return;
@@ -247,26 +289,44 @@ export function openLedger(api, loadAgent) {
   }
 
   function overview(s, list, b) {
-    page.innerHTML = `<section class="summary">
+    const previousMonth = page.querySelector('.summary')?.dataset.month;
+    const spendingSelected = page.querySelector('.chart-mode button:last-child[aria-pressed=true]');
+    const focusedMonthButton = page.querySelector('.period button:focus')?.id;
+    const showChart = s.totalPaise > 0 || b.limitPaise > 0;
+    const openBudget = () => navigate('budget', current(), b.month);
+    page.innerHTML = `<section class="summary" data-month="${b.month}">
       <div class="balance">
       <div class="period"><h1>${monthTitle(b.month)}</h1>
       <button id="prev" aria-label="Previous month" ${b.month === '0001-01' ? 'disabled' : ''}>${icon('prev')}</button>
       <button id="next" aria-label="Next month" ${b.month === today() ? 'disabled' : ''}>${icon('next')}</button></div>
       <strong class="amount" dir="ltr">${money(s.totalPaise)}</strong>
       <p>${s.count ? 'Spent across ' + s.count + (s.count === 1 ? ' expense' : ' expenses') : 'Total spent'}</p>
-      <div class="budget-link">${budgetBar(b)}
+      <div class="budget-link">${b.limitPaise === null ? '<p>No budget set for this month.</p>' : `
+        <div class="remaining ${b.remainingPaise < 0 ? 'danger' : ''}"><strong dir="ltr">${money(b.remainingPaise)}</strong>
+        ${b.remainingPaise < 0 ? 'over budget' : 'left'}</div>
+        ${b.limitPaise > 0 ? `<progress aria-label="Budget used" max="${b.limitPaise}" value="${b.spentPaise}"></progress>` : ''}
+        <p>${b.limitPaise > 0 ? escape(percent(b.spentPaise, b.limitPaise)) + ' of ' + money(b.limitPaise) + ' used' : 'Budget of ' + money(b.limitPaise)}</p>`}
       <button class="text" id="budget-link">${b.limitPaise === null && b.month === today() ? 'Set monthly budget' : 'View budget'}</button></div>
       </div>
-      ${s.count ? '<figure id="trend" class="trend"></figure>' : '<div class="empty"><h2>No expenses this month</h2><p>Use Add expense to record a purchase.</p></div>'}
+      ${showChart ? '<section id="categories"></section>' : '<div class="empty"><h2>No expenses this month</h2><p>Use Add expense to record a purchase.</p></div>'}
       </section>
       <div class="columns" ${s.count ? '' : 'hidden'}><section>
       <div class="between section-head"><h2>Recent expenses</h2><button class="text" id="all">View all</button></div>
       ${rows(list.expenses) || '<p>No purchases to show.</p>'}
       </section><aside>
-      <div class="between section-head"><h2>Breakdown</h2>
-      <select id="grouping" aria-label="Group spending by"><option>Category</option><option>Payment method</option></select></div>
+      <div class="between section-head"><h2>Payment methods</h2></div>
       <div id="groups"></div></aside></div>`;
-    if (s.count) bindChart(s);
+    if (showChart) categoryChart(s, b.limitPaise, category => {
+      navigate('expenses', { ...monthQuery(b.month, today()), category });
+    }, openBudget);
+    if (spendingSelected) page.querySelector('.chart-mode button:last-child')?.click();
+    if (previousMonth && previousMonth !== b.month) {
+      page.querySelector('.wheel')?.classList.add('month-change');
+      if (focusedMonthButton) {
+        const control = el(focusedMonthButton);
+        (control.disabled ? el(focusedMonthButton === 'next' ? 'prev' : 'next') : control).focus({ preventScroll: true });
+      }
+    }
     function shift(delta) {
       const start = new Date(s.from + 'T00:00:00Z');
       start.setUTCMonth(start.getUTCMonth() + delta);
@@ -278,12 +338,12 @@ export function openLedger(api, loadAgent) {
     el('prev').onclick = () => shift(-1);
     el('next').onclick = () => shift(1);
     el('all').onclick = () => navigate('expenses', monthQuery(b.month, today()));
-    el('budget-link').onclick = () => navigate('budget', current(), b.month);
-    function breakdown(byMethod) {
+    el('budget-link').onclick = openBudget;
+    function paymentsBreakdown() {
       const groups = [];
-      for (const item of (byMethod ? s.byPaymentMethod : s.byCategory).sort((a,b) => b.totalPaise - a.totalPaise)) {
+      for (const item of [...s.byPaymentMethod].sort((a,b) => b.totalPaise - a.totalPaise)) {
         groups.push(item);
-        if (byMethod) groups.push(...s.byPaymentSubMethod.filter(x => x.paymentMethodId === item.paymentMethodId));
+        groups.push(...s.byPaymentSubMethod.filter(x => x.paymentMethodId === item.paymentMethodId));
       }
       el('groups').innerHTML = groups.map((item, i) => `
         <button class="group ${item.paymentSubMethodId ? 'child' : ''}" data-group="${i}">
@@ -296,8 +356,7 @@ export function openLedger(api, loadAgent) {
           paymentMethodId: item.paymentMethodId, paymentSubMethodId: item.paymentSubMethodId });
       };
     }
-    el('grouping').onchange = event => breakdown(event.target.selectedIndex === 1);
-    breakdown(false);
+    paymentsBreakdown();
   }
 
   function historyPage(s, list, id) {
