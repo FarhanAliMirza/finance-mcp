@@ -1,7 +1,7 @@
 import { ledgerRoutes } from './routes.js';
 import express from 'express';
 import helmet from 'helmet';
-import { clerkIssuer, installAuth } from './auth.js';
+import { clerkIssuer, installAuth, isPrivateLanOrigin, originAllowed } from './auth.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -16,7 +16,7 @@ const keyAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('revoke'), id: z.uuid() }),
 ]);
 
-export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManagementEnabled = false }) {
+export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManagementEnabled = false, lanAccess = false }) {
   origin = new URL(origin).origin;
   const issuer = publishableKey && jwtKey ? clerkIssuer(publishableKey) : null;
   const clerk = issuer ? [issuer, 'https://challenges.cloudflare.com'] : [];
@@ -43,14 +43,17 @@ export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManag
     const skill = new URL('../../.agents/skills/finance-ledger/SKILL.md', import.meta.url);
     res.type('text/markdown').sendFile(fileURLToPath(skill), { dotfiles: 'allow' });
   });
-  app.get('/app-config.js', (_req, res) => {
+  app.get('/app-config.js', (req, res) => {
+    const host = req.get('host');
+    const requestOrigin = host ? `http://${host}` : origin;
+    const pageOrigin = lanAccess && isPrivateLanOrigin(requestOrigin) ? requestOrigin : origin;
     res.set('Cache-Control', 'no-store').type('js').send(`window.financeConfig = ${JSON.stringify({
       clerk: issuer ? { issuer, publishableKey } : null,
-      endpoint: `${origin}/mcp`,
+      endpoint: `${pageOrigin}/mcp`,
     })};`);
   });
 
-  installAuth(app, pool, origin, issuer, jwtKey);
+  installAuth(app, pool, origin, issuer, jwtKey, lanAccess);
   app.use('/api/ledger', json, ledgerRoutes(pool));
   app.use('/api/keys', (_req, res, next) => {
     if (!keyManagementEnabled) return res.status(503).json({ message: 'Key management is paused.' });
@@ -68,7 +71,7 @@ export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManag
   app.all('/mcp', async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const callerOrigin = req.get('Origin');
-    if (callerOrigin && callerOrigin !== origin) return res.sendStatus(403);
+    if (callerOrigin && !originAllowed(callerOrigin, origin, lanAccess)) return res.sendStatus(403);
     const authorization = req.get('Authorization');
     const accountId = await authenticateKey(pool, authorization);
     if (!accountId) {

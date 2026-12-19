@@ -27,6 +27,149 @@ export class LedgerStore {
     this.today = localCalendar(timeZone, clock);
   }
 
+  async listTagRules() {
+    const rows = await this.db.prepare(`
+      SELECT r.id, t.name AS tag, t.color, t.archived, r.starts AS "from", r.ends AS "through", r.categories
+      FROM tag_rules r JOIN tags t ON t.id = r.tag_id
+      ORDER BY r.ends DESC, t.name_key, r.id
+    `).all();
+    return { rules: rows.map(r => ({ ...r, archived: Boolean(r.archived), categories: JSON.parse(r.categories) })) };
+  }
+
+  async createTagRule({ tag, from = this.today(), through, categories = [] }) {
+    if (through < from) throw new LedgerError('invalid_range', 'End date must be on or after the start date.');
+    return this.transaction(async () => {
+      const target = await this.ensureTag(tag);
+      if (target.archived) throw new LedgerError('tag_archived', 'Restore the archived tag before using it.');
+      const scope = JSON.stringify([...new Set(categories)].sort());
+      const existing = await this.db.prepare(`SELECT id FROM tag_rules
+        WHERE tag_id = ? AND starts = ? AND ends = ? AND categories = ?`).get(target.id, from, through, scope);
+      if (existing) return existing;
+      const id = randomUUID();
+      await this.db.prepare('INSERT INTO tag_rules (id, tag_id, starts, ends, categories) VALUES (?, ?, ?, ?, ?)')
+        .run(id, target.id, from, through, scope);
+      return { id };
+    });
+  }
+
+  async changeTagRule(id, through) {
+    return this.transaction(async () => {
+      const rule = await this.db.prepare('SELECT ends FROM tag_rules WHERE id = ?').get(id);
+      if (!rule) throw new LedgerError('rule_not_found', 'Rule does not exist.');
+      if (through) {
+        if (through <= rule.ends) throw new LedgerError('invalid_range', 'Choose a later end date.');
+        await this.db.prepare('UPDATE tag_rules SET ends = ? WHERE id = ?').run(through, id);
+        return { id, through };
+      }
+      await this.db.prepare('DELETE FROM tag_rules WHERE id = ?').run(id);
+      return { removedId: id };
+    });
+  }
+
+  async ensureTag(name) {
+    const key = nameKey(name);
+    const tag = await this.db.prepare('SELECT id, archived FROM tags WHERE name_key = ?').get(key);
+    if (tag) return tag;
+    const id = randomUUID();
+    const colors = ['#3870c4', '#a65420', '#187b68', '#8357ba', '#bd486e', '#48802d'];
+    const color = colors[parseInt(id.slice(0, 4), 16) % colors.length];
+    await this.db.prepare('INSERT INTO tags (id, name, name_key, color) VALUES (?, ?, ?, ?)').run(id, name, key, color);
+    return { id };
+  }
+
+  async listTags(includeArchived = false) {
+    const today = this.today();
+    const rows = await this.db.prepare(`
+      SELECT t.id, t.name, t.color, t.archived, count(e.id) AS count,
+        coalesce(sum(e.amount_paise), 0) AS "totalPaise",
+        max(CASE WHEN e.expense_date <= ? THEN e.expense_date END) AS "lastUsed"
+      FROM tags t LEFT JOIN expense_tags x ON x.tag_id = t.id
+      LEFT JOIN expenses e ON e.id = x.expense_id
+      WHERE t.archived = 0 OR ? = 1
+      GROUP BY t.id, t.name, t.color, t.archived, t.name_key
+      ORDER BY "lastUsed" DESC NULLS LAST, t.name_key
+    `).all(today, Number(includeArchived));
+    return { tags: rows.map(row => {
+      if (!Number.isSafeInteger(row.totalPaise)) throw new LedgerError('total_out_of_range', 'Tag total exceeds the supported range.');
+      return { ...row, archived: Boolean(row.archived) };
+    }) };
+  }
+
+  async attachTags(expenses) {
+    if (!expenses.length) return expenses;
+    const byId = new Map(expenses.map(e => [e.id, e]));
+    for (const e of expenses) e.tags = [];
+    const rows = await this.db.prepare(`
+      SELECT x.expense_id, t.name FROM expense_tags x JOIN tags t ON t.id = x.tag_id
+      WHERE x.expense_id IN (${expenses.map(() => '?')}) ORDER BY t.name_key
+    `).all(...byId.keys());
+    for (const row of rows) byId.get(row.expense_id).tags.push(row.name);
+    return expenses;
+  }
+
+  async updateTags({ expenseIds, tags, action }) {
+    return this.transaction(async () => {
+      const ids = [...new Set(expenseIds)];
+      const slots = ids.map(() => '?').join(',');
+      const { count } = await this.db.prepare(`SELECT count(*) AS count FROM expenses WHERE id IN (${slots})`).get(...ids);
+      if (count !== ids.length) throw new LedgerError('expense_not_found', 'Review the selection again. An expense is missing.');
+      await this.writeTags(ids, tags, action);
+      return { count };
+    });
+  }
+
+  async writeTags(ids, names, action) {
+    const slots = ids.map(() => '?').join(',');
+    const keep = [];
+    for (const name of names) {
+      if (action === 'remove') {
+        const tag = await this.db.prepare('SELECT id FROM tags WHERE name_key = ?').get(nameKey(name));
+        if (tag) await this.db.prepare(`DELETE FROM expense_tags WHERE tag_id = ? AND expense_id IN (${slots})`).run(tag.id, ...ids);
+        continue;
+      }
+      const { id, archived } = await this.ensureTag(name);
+      if (archived) {
+        // A replacement can retain an archived link, but cannot create one.
+        if (action !== 'replace' || !await this.db.prepare('SELECT 1 FROM expense_tags WHERE expense_id = ? AND tag_id = ?').get(ids[0], id)) {
+          throw new LedgerError('tag_archived', 'Restore the archived tag before using it.');
+        }
+      } else {
+        await this.db.prepare(`INSERT INTO expense_tags (expense_id, tag_id)
+          SELECT id, ? FROM expenses WHERE id IN (${slots}) ON CONFLICT DO NOTHING`).run(id, ...ids);
+      }
+      keep.push(id);
+    }
+    if (action === 'replace') {
+      const except = keep.length ? ` AND tag_id NOT IN (${keep.map(() => '?')})` : '';
+      await this.db.prepare('DELETE FROM expense_tags WHERE expense_id = ?' + except).run(ids[0], ...keep);
+    }
+  }
+
+  async manageTag({ id, name, color, archived, mergeInto }) {
+    return this.transaction(async () => {
+      const tag = await this.db.prepare('SELECT * FROM tags WHERE id = ?').get(id);
+      if (!tag) throw new LedgerError('tag_not_found', 'Tag does not exist.');
+      if (mergeInto) {
+        if (mergeInto === id || name || color || archived !== undefined ||
+            !await this.db.prepare('SELECT id FROM tags WHERE id = ? AND archived = 0').get(mergeInto)) {
+          throw new LedgerError('invalid_merge', 'Choose a different active tag and merge separately from edits.');
+        }
+        await this.db.prepare(`INSERT INTO expense_tags (expense_id, tag_id)
+          SELECT expense_id, ? FROM expense_tags WHERE tag_id = ? ON CONFLICT DO NOTHING`).run(mergeInto, id);
+        await this.db.prepare('UPDATE tag_rules SET tag_id = ? WHERE tag_id = ?').run(mergeInto, id);
+        await this.db.prepare('DELETE FROM tags WHERE id = ?').run(id);
+        return { mergedInto: mergeInto };
+      }
+      const key = nameKey(name ?? tag.name);
+      if (await this.db.prepare('SELECT id FROM tags WHERE name_key = ? AND id <> ?').get(key, id)) {
+        throw new LedgerError('tag_name_taken', 'That name is in use. Merge the tags or choose another name.');
+      }
+      await this.db.prepare('UPDATE tags SET name = ?, name_key = ?, color = ?, archived = ? WHERE id = ?')
+        .run(name ?? tag.name, key, color ?? tag.color, Number(archived ?? tag.archived), id);
+      return { id, name: name ?? tag.name, color: color ?? tag.color, archived: Boolean(archived ?? tag.archived) };
+    });
+  }
+
   async paymentOption(id) {
     const option = await this.db.prepare(`
       SELECT item.id, item.parent_id AS "parentId", item.name,
@@ -104,9 +247,10 @@ export class LedgerStore {
     }
   }
 
-  async addExpense({ requestKey, amountPaise, category, description, date, paymentMethodId = null, paymentSubMethodId = null }) {
+  async addExpense({ applyRules = false, skipAutoTags = false, tags = [], requestKey, amountPaise, category, description, date, paymentMethodId = null, paymentSubMethodId = null }) {
     const hash = createHash('sha256')
-      .update(JSON.stringify([amountPaise, category, description, date ?? null, paymentMethodId, paymentSubMethodId]))
+      .update(JSON.stringify([amountPaise, category, description, date ?? null, paymentMethodId, paymentSubMethodId,
+        ...new Set(tags.map(nameKey).sort()), ...(skipAutoTags ? [true] : [])]))
       .digest('hex');
 
     return this.transaction(async () => {
@@ -122,13 +266,26 @@ export class LedgerStore {
         return { expense: JSON.parse(previous.receipt), replayed: true };
       }
 
+      date ??= this.today();
+      const automaticTags = new Set();
+      if (applyRules && !skipAutoTags) {
+        const explicit = new Set(tags.map(nameKey));
+        for (const rule of (await this.listTagRules()).rules) {
+          if (!rule.archived && rule.from <= date && date <= rule.through &&
+              (!rule.categories.length || rule.categories.includes(category)) && !explicit.has(nameKey(rule.tag))) {
+            automaticTags.add(rule.tag);
+          }
+        }
+      }
       await this.validatePayment(paymentMethodId, paymentSubMethodId);
       const id = randomUUID();
       await this.db.prepare(`
         INSERT INTO expenses (id, amount_paise, category, description, expense_date, payment_method_id, payment_sub_method_id)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(id, amountPaise, category, description, date ?? this.today(), paymentMethodId, paymentSubMethodId);
+      `).run(id, amountPaise, category, description, date, paymentMethodId, paymentSubMethodId);
+      if (tags.length || automaticTags.size) await this.writeTags([id], [...tags, ...automaticTags], 'add');
       const { expense } = await this.getExpense(id);
+      if (automaticTags.size) expense.automaticTags = [...automaticTags];
       await this.db.prepare('INSERT INTO expense_requests (request_key, payload_hash, expense_id, receipt) VALUES (?, ?, ?, ?)')
         .run(requestKey, hash, id, JSON.stringify(expense));
       return { expense, replayed: false };
@@ -138,6 +295,7 @@ export class LedgerStore {
   async getExpense(id) {
     const expense = await this.db.prepare(`SELECT ${EXPENSE_FIELDS} FROM expenses WHERE id = ?`).get(id);
     if (!expense) throw new LedgerError('expense_not_found', 'Expense does not exist.');
+    await this.attachTags([expense]);
     return { expense };
   }
 
@@ -155,6 +313,7 @@ export class LedgerStore {
         UPDATE expenses SET amount_paise = ?, category = ?, description = ?, expense_date = ?,
           payment_method_id = ?, payment_sub_method_id = ? WHERE id = ?
       `).run(next.amountPaise, next.category, next.description, next.date, next.paymentMethodId, next.paymentSubMethodId, id);
+      if (changes.tags) await this.writeTags([id], changes.tags, 'replace');
       return this.getExpense(id);
     });
   }
@@ -168,11 +327,18 @@ export class LedgerStore {
     });
   }
 
-  async expenseQuery({ range, category, paymentMethodId, paymentSubMethodId, descriptionContains }) {
-    const window = dateRange(range, this.today());
+  async expenseQuery({ range, tags = [], tagMatch = 'any', category, paymentMethodId, paymentSubMethodId, descriptionContains }) {
+    if (!range && !tags.length) throw new LedgerError('range_required', 'Supply a date range or at least one tag.');
+    const window = range ? dateRange(range, this.today()) : { from: '0001-01-01', through: '9999-12-31' };
     const conditions = ['expense_date BETWEEN ? AND ?'];
     const values = [window.from, window.through];
 
+    if (tags.length) {
+      const keys = [...new Set(tags.map(nameKey))];
+      conditions.push(`id IN (SELECT x.expense_id FROM expense_tags x JOIN tags t ON t.id = x.tag_id
+        WHERE t.name_key IN (${keys.map(() => '?')}) GROUP BY x.expense_id HAVING count(*) >= ?)`);
+      values.push(...keys, tagMatch === 'all' ? keys.length : 1);
+    }
     if (paymentSubMethodId !== undefined) {
       const option = await this.paymentOption(paymentSubMethodId);
       await this.validatePayment(paymentMethodId ?? option.parentId, paymentSubMethodId, true);
@@ -203,7 +369,7 @@ export class LedgerStore {
       SELECT ${EXPENSE_FIELDS} FROM expenses WHERE ${where}
       ORDER BY expense_date DESC, id DESC LIMIT ? OFFSET ?
     `).all(...values, limit + 1, offset);
-    return { ...window, expenses: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+    return { ...window, expenses: await this.attachTags(rows.slice(0, limit)), nextOffset: rows.length > limit ? offset + limit : null };
   }
 
   async summarizeExpenses(filters) {
@@ -266,9 +432,38 @@ export class LedgerStore {
       effectiveMonth: budget?.effectiveMonth ?? null,
       limitPaise: budget?.limitPaise ?? null,
       spentPaise,
+      ...(budget && selectedMonth === currentMonth ? { pace: budgetPace(spentPaise, budget.limitPaise, today) } : {}),
       remainingPaise: budget ? budget.limitPaise - spentPaise : null,
     };
   }
+}
+
+const ON_TRACK_SLACK_PCT = 5;
+const SLIGHTLY_AHEAD_MAX_PCT = 10;
+const messages = {
+  under: "You're comfortably within budget.",
+  on_track: "You're right on track.",
+  slightly_ahead: "You're a little ahead of pace. A few lighter days could help.",
+  too_fast: "You're spending faster than planned. Try easing up for a few days.",
+  over: "You've gone over budget. Keep an eye on spending for the rest of the month.",
+};
+
+export function budgetPace(spent, limit, today) {
+  const end = new Date(today + 'T00:00:00Z');
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  const day = Number(today.slice(-2));
+  const daysLeft = end.getUTCDate() - day + 1;
+  const expectedPct = Math.round(day / end.getUTCDate() * 100);
+  const usagePct = limit ? Math.round(spent / limit * 100) : spent ? 100 : 0;
+  const gapPct = usagePct - expectedPct;
+  let statusKind = 'on_track';
+  if (spent > limit) statusKind = 'over';
+  else if (gapPct > SLIGHTLY_AHEAD_MAX_PCT) statusKind = 'too_fast';
+  else if (gapPct > ON_TRACK_SLACK_PCT) statusKind = 'slightly_ahead';
+  else if (gapPct < -ON_TRACK_SLACK_PCT) statusKind = 'under';
+  const message = spent === limit ? 'You have used your full budget for this month.' : messages[statusKind];
+  return { statusKind, usagePct, expectedPct, gapPct, daysLeft, message,
+    dailyAllowancePaise: Math.max(0, Math.floor((limit - spent) / daysLeft)) };
 }
 
 function addTotals(target, row) {
@@ -294,7 +489,27 @@ export class Ledger extends LedgerStore {
       this.initializeTransaction(() => {
         const { user_version: version } = this.db.prepare('PRAGMA user_version').get();
         if (version === 0) this.initialize();
-        if (version > 1) throw new Error('The ledger requires a newer finance-mcp version.');
+        if (version < 2) this.db.exec(`
+          CREATE TABLE tags (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+            color TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+          ) STRICT;
+          CREATE TABLE expense_tags (
+            expense_id TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+            tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            PRIMARY KEY (expense_id, tag_id)
+          ) STRICT;
+          CREATE INDEX expenses_by_tag ON expense_tags (tag_id, expense_id);
+          PRAGMA user_version = 2;
+        `);
+        if (version < 3) this.db.exec(`
+          CREATE TABLE tag_rules (
+            id TEXT PRIMARY KEY, tag_id TEXT NOT NULL REFERENCES tags(id),
+            starts TEXT NOT NULL, ends TEXT NOT NULL CHECK (ends >= starts), categories TEXT NOT NULL
+          ) STRICT;
+          PRAGMA user_version = 3;
+        `);
+        if (version > 3) throw new Error('The ledger requires a newer finance-mcp version.');
       });
     } catch (error) {
       this.db.close();

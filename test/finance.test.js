@@ -3,11 +3,12 @@ import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { dateRange, isCalendarDate } from '../src/dates.js';
-import { Ledger } from '../src/ledger.js';
+import { Ledger, budgetPace } from '../src/ledger.js';
 
 const serverPath = fileURLToPath(new URL('../src/server.js', import.meta.url));
 const coffee = { requestKey: 'coffee-1', amountPaise: 15025, category: 'Food', description: 'Coffee', paymentMethodId: null };
@@ -50,7 +51,7 @@ test('stdio tools persist expenses and preserve payment and retry semantics', as
   clients.push(second);
 
   const { tools } = await first.listTools();
-  assert.equal(tools.length, 13);
+  assert.equal(tools.length, 20);
   const { today, currency } = await call(first, 'ledger_context');
   assert.equal(currency, 'INR');
   assert.ok(isCalendarDate(today));
@@ -129,4 +130,116 @@ test('Kolkata month boundaries preserve historical budget limits', async () => {
   } finally {
     ledger.close();
   }
+});
+
+test('shared rules match expense dates, preserve receipts and allow one-off skips', async t => {
+  const c = await connect(':memory:');
+  t.after(() => c.close());
+  const window = { tag: 'Delhi', from: '2025-12-10', through: '2025-12-15' };
+  await expectError(c, 'create_tag_rule', { tag: 'Delhi' });
+  await expectError(c, 'create_tag_rule', { ...window, through: '2025-12-09' }, 'invalid_range');
+  const { id } = await call(c, 'create_tag_rule', window);
+  assert.equal((await call(c, 'create_tag_rule', { ...window, tag: 'DELHI' })).id, id);
+  await call(c, 'create_tag_rule', { ...window, tag: 'Work', categories: ['Food', 'Travel'] });
+  const input = { ...coffee, date: window.from };
+  const { expense } = await call(c, 'add_expense', input);
+  assert.deepEqual(expense.automaticTags, ['Delhi', 'Work']);
+  const add = async (requestKey, fields) => (await call(c, 'add_expense', { ...input, requestKey, ...fields })).expense;
+  assert.deepEqual((await add('last', { date: window.through, category: 'Other' })).tags, ['Delhi']);
+  assert.deepEqual((await add('late', { date: '2025-12-16' })).tags, []);
+  assert.deepEqual((await add('skip', { skipAutoTags: true, tags: ['Manual'] })).tags, ['Manual']);
+  await call(c, 'extend_tag_rule', { id, through: '2025-12-16' });
+  assert.deepEqual((await add('extended', { date: '2025-12-16' })).tags, ['Delhi']);
+  await call(c, 'remove_tag_rule', { id });
+  assert.deepEqual((await call(c, 'add_expense', input)).expense, expense);
+  assert.deepEqual((await add('after', {})).tags, ['Work']);
+  assert.deepEqual((await call(c, 'edit_expense', { id: expense.id, changes: { date: '2026-01-01', category: 'Other' } })).expense.tags, expense.tags);
+});
+
+test('tag reports use all dates, count overlapping expenses once and preserve archived links', async t => {
+  const c = await connect(':memory:');
+  t.after(() => c.close());
+  const input = { ...coffee, date: '2025-12-31', tags: ['Delhi', 'Friends', 'DELHI'] };
+  const { expense: first } = await call(c, 'add_expense', input);
+  assert.deepEqual(first.tags, ['Delhi', 'Friends']);
+  assert.ok((await call(c, 'add_expense', { ...input, tags: ['friends', 'delhi'] })).replayed);
+  await expectError(c, 'add_expense', { ...input, tags: ['Goa'] }, 'request_key_conflict');
+  const { expense: second } = await call(c, 'add_expense', {
+    ...coffee, requestKey: 'taxi', category: 'Travel', date: '2026-12-01', tags: ['delhi'],
+  });
+  const tags = ['Friends', 'Delhi'];
+  assert.equal((await call(c, 'summarize_expenses', { tags })).totalPaise, 30050);
+  assert.equal((await call(c, 'summarize_expenses', { tags, tagMatch: 'all' })).count, 1);
+  assert.equal((await call(c, 'summarize_expenses', { tags, category: 'Food' })).count, 1);
+  assert.equal((await call(c, 'list_expenses', { tags, range: allDecember })).expenses[0].id, second.id);
+  const bulk = { expenseIds: [first.id, second.id], tags: ['Work'], action: 'add' };
+  await expectError(c, 'update_expense_tags', bulk);
+  await call(c, 'update_expense_tags', { ...bulk, confirmed: true });
+  await call(c, 'update_expense_tags', { ...bulk, action: 'remove', confirmed: true });
+  assert.equal((await call(c, 'summarize_expenses', { tags: ['Work'] })).count, 0);
+  const catalog = (await call(c, 'list_tags')).tags;
+  const { id } = catalog.find(t => t.name === 'Delhi');
+  await call(c, 'manage_tag', { id, name: 'Delhi trip', color: '#ff1122', archived: true });
+  assert.ok(!(await call(c, 'list_tags')).tags.some(t => t.id === id));
+  assert.equal((await call(c, 'summarize_expenses', { tags: ['Delhi trip'] })).count, 2);
+  const changes = { tags: ['Delhi trip', 'Summer'] };
+  await call(c, 'edit_expense', { id: first.id, changes });
+  await expectError(c, 'add_expense', { ...coffee, ...changes, requestKey: 'new' }, 'tag_archived');
+  await call(c, 'manage_tag', { id, archived: false });
+  const { mergedInto } = await call(c, 'manage_tag', { id: catalog.find(t => t.name === 'Work').id, mergeInto: id });
+  assert.equal(mergedInto, id);
+  assert.equal((await call(c, 'list_tags')).tags.find(t => t.id === id).color, '#ff1122');
+  await call(c, 'delete_expense', { id: first.id, confirmed: true });
+  assert.equal((await call(c, 'summarize_expenses', { tags: ['Delhi trip'] })).count, 1);
+});
+
+test('pace uses separately rounded percentages and an inclusive daily allowance', () => {
+  for (const [spent, status] of [
+    [13349, 'under'], [13350, 'on_track'], [16649, 'on_track'], [16650, 'slightly_ahead'],
+    [18149, 'slightly_ahead'], [18150, 'too_fast'], [30000.01, 'over'],
+  ]) {
+    const pace = budgetPace(Math.round(spent * 100), 3000000, '2026-06-15');
+    assert.equal(pace.statusKind, status);
+    assert.equal(pace.daysLeft, 16);
+  }
+  assert.equal(budgetPace(1800000, 3000000, '2026-06-15').dailyAllowancePaise, 75000);
+  assert.equal(budgetPace(1, 0, '2026-06-15').statusKind, 'over');
+  assert.equal(budgetPace(0, 0, '2026-06-15').dailyAllowancePaise, 0);
+  assert.equal(budgetPace(200, 100, '2026-06-15').dailyAllowancePaise, 0);
+  assert.equal(budgetPace(1, 100, '2028-02-29').daysLeft, 1);
+});
+
+test('only a current budget gets a pace and future entries do not affect it', async t => {
+  const ledger = new Ledger(':memory:', 'UTC', () => new Date('2026-06-15'));
+  t.after(() => ledger.close());
+  assert.equal((await ledger.getMonthlyBudget()).pace, undefined);
+  await ledger.setMonthlyBudget(3000000);
+  await ledger.addExpense({ ...coffee, date: '2026-06-16' });
+  assert.equal((await ledger.getMonthlyBudget()).pace.usagePct, 0);
+  assert.equal((await ledger.getMonthlyBudget('2026-07')).pace, undefined);
+});
+
+test('upgrading an existing SQLite ledger preserves expenses, budgets and retry keys', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'finance-ledger-upgrade-'));
+  const path = join(directory, 'ledger.sqlite');
+  let upgraded;
+  t.after(async () => {
+    upgraded?.close();
+    await rm(path, { force: true });
+    await rmdir(directory);
+  });
+  const original = new Ledger(path, 'UTC');
+  const { expense } = await original.addExpense(coffee);
+  await original.setMonthlyBudget(50000);
+  original.close();
+  // Recreate the pre-tag schema and receipt shape on this temporary fixture.
+  const fixture = new DatabaseSync(path);
+  fixture.exec(`DROP TABLE tag_rules; DROP TABLE expense_tags; DROP TABLE tags; PRAGMA user_version = 1;
+    UPDATE expense_requests SET receipt = json_remove(receipt, '$.tags')`);
+  fixture.close();
+  upgraded = new Ledger(path, 'UTC');
+  assert.equal((await upgraded.addExpense(coffee)).replayed, true);
+  assert.equal((await upgraded.getMonthlyBudget()).remainingPaise, 34975);
+  assert.deepEqual((await upgraded.getExpense(expense.id)).expense.tags, []);
+  assert.deepEqual((await upgraded.editExpense(expense.id, { tags: ['Delhi'] })).expense.tags, ['Delhi']);
 });

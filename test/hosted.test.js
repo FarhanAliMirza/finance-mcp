@@ -53,10 +53,16 @@ test('hosted links isolate accounts and enforce the active-key limit', { skip: !
   assert.equal(options.options.length, 4);
   const { option } = await call(client1, 'add_payment_option', { parentId: 'upi', name: 'GPay' });
   const input = {
-    requestKey: 'same-request', amountPaise: 15025, description: 'Coffee', category: 'Food',
+    requestKey: 'same-request', tags: ['Delhi'], amountPaise: 15025, description: 'Coffee', category: 'Food',
     paymentMethodId: 'upi', paymentSubMethodId: option.id,
   };
+  const rule = await call(client1, 'create_tag_rule', { tag: 'Trip', through: '2099-01-01' });
+  assert.equal((await call(client2, 'list_tag_rules')).rules[0].id, rule.id);
+  assert.deepEqual((await call(clientB, 'list_tag_rules')).rules, []);
+  assert.ok((await clientB.callTool({ name: 'remove_tag_rule', arguments: rule })).isError);
   const receipts = await Promise.all([call(client1, 'add_expense', input), call(client2, 'add_expense', input)]);
+  assert.deepEqual(receipts[0].expense.automaticTags, ['Trip']);
+  await call(client2, 'remove_tag_rule', rule);
   assert.equal(receipts[0].expense.id, receipts[1].expense.id);
   assert.deepEqual(receipts.map(receipt => receipt.replayed).sort(), [false, true]);
   const visible = await call(client2, 'summarize_expenses', { range: { period: 'today' }, descriptionContains: 'coffee' });
@@ -71,6 +77,18 @@ test('hosted links isolate accounts and enforce the active-key limit', { skip: !
   await call(client1, 'set_monthly_budget', { amountPaise: 2000000 });
   assert.equal((await call(client2, 'get_monthly_budget')).remainingPaise, 1984975);
   assert.equal((await call(clientB, 'get_monthly_budget')).limitPaise, null);
+
+  const { tags } = await call(client1, 'list_tags');
+  assert.equal(tags.length, 2);
+  assert.equal(tags[0].totalPaise, 15025);
+  assert.deepEqual((await call(clientB, 'list_tags')).tags, []);
+  assert.equal((await call(clientB, 'summarize_expenses', { tags: ['Delhi'] })).count, 0);
+  const merge = { id: tags[1].id, mergeInto: tags[0].id };
+  assert.ok((await clientB.callTool({ name: 'manage_tag', arguments: merge })).isError);
+  await call(client2, 'manage_tag', merge);
+  assert.deepEqual((await call(client1, 'get_expense', { id })).expense.tags, ['Delhi']);
+  assert.equal((await call(client1, 'summarize_expenses', { tags: ['delhi'] })).count, 1);
+  assert.ok((await call(client1, 'get_monthly_budget')).pace.message);
 
   const replacement = await changeKey(pool, a, { action: 'replace', id: first.key.id });
   assert.equal((await listKeys(pool, a)).keys.length, 3);

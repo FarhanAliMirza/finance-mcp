@@ -15,7 +15,10 @@ const payment = {
   paymentMethodId: id.nullish().describe('Top-level option ID. Null clears a payment on edit.'),
   paymentSubMethodId: id.nullish().describe('Sub-method ID under the selected method. Null clears the sub-method on edit.'),
 };
+const tagName = z.string().trim().min(1).max(80).regex(/^[^,\r\n]+$/, 'Use separate tag names without commas.');
+const tagNames = z.array(tagName);
 const expenseFields = {
+  tags: tagNames.optional().describe('Explicit tag names. Creates missing tags. On edit replaces all tags, [] clears them.'),
   amountPaise: paise.min(1),
   category,
   description,
@@ -30,7 +33,9 @@ const range = z.discriminatedUnion('period', [
   z.strictObject({ period: z.literal('custom'), from: date, through: date }),
 ]).refine(value => value.period !== 'custom' || value.from <= value.through, 'Range start must be on or before its end.');
 const filters = {
-  range: range.describe('Required spending period. Current week starts Monday. Last N days includes today. Custom dates are inclusive.'),
+  tags: tagNames.min(1).optional().describe('Case-insensitive tag names, including archived tags. Defaults to all dates when supplied.'),
+  tagMatch: z.enum(['any', 'all']).optional(),
+  range: range.optional().describe('Required without tags. Current week starts Monday. Last N days includes today. Custom dates are inclusive.'),
   category: category.optional(),
   paymentMethodId: id.nullish().describe('Method ID includes its sub-methods. Null matches unspecified payments.'),
   paymentSubMethodId: id.optional().describe('Filter to one sub-method.'),
@@ -57,11 +62,11 @@ export function createFinanceServer(ledger, execute = run => run()) {
     });
   }
 
-  registerOperations(ledger, register);
+  registerOperations(ledger, register, { agent: true });
   return server;
 }
 
-export function registerOperations(ledger, register) {
+export function registerOperations(ledger, register, { agent = false } = {}) {
   const read = { readOnlyHint: true, openWorldHint: false };
   const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
   const change = { ...write, destructiveHint: true };
@@ -69,22 +74,23 @@ export function registerOperations(ledger, register) {
     currency: 'INR', timeZone: ledger.timeZone, today: ledger.today(), categories: category.options,
   }));
 
-  register('add_expense', 'Record an INR expense. Reuse the same request key and input after a timeout.', {
+  register('add_expense', 'Record an INR expense. Mention expense.automaticTags in your confirmation. Reuse the same request key and input after a timeout.', {
     ...expenseFields,
+    ...(agent ? { skipAutoTags: z.boolean().optional().describe('Skip shared rules for this expense only.') } : {}),
     paymentMethodId: id.nullable().describe('Payment method ID. Ask the user if missing. Use null only if the user explicitly chooses to skip.'),
     requestKey: z.string().trim().min(1).max(128),
   }, { ...write, idempotentHint: true }, input => ledger.addExpense({
-    ...input, paymentSubMethodId: input.paymentSubMethodId ?? null,
+    ...input, applyRules: agent, paymentSubMethodId: input.paymentSubMethodId ?? null,
   }));
 
   register('get_expense', 'Look up a single expense by its exact ID.', { id }, read,
     ({ id }) => ledger.getExpense(id));
 
-  register('list_expenses', 'List expenses in a required date range, most recent expense date first.', {
+  register('list_expenses', 'List expenses by date or tags, most recent expense date first.', {
     ...filters, limit: z.int().min(1).max(100).default(25), offset: z.int().min(0).default(0),
   }, read, input => ledger.listExpenses(input));
 
-  register('summarize_expenses', 'Calculate exact INR totals and counts by category, payment method, and sub-method for a required date range.',
+  register('summarize_expenses', 'Calculate exact INR totals and counts by category, payment method, and sub-method by date or tags.',
     filters, read, input => ledger.summarizeExpenses(input));
 
   register('edit_expense', 'Change specified fields on an exact expense ID. Changing the method clears its old sub-method unless a new one is supplied.', {
@@ -96,7 +102,31 @@ export function registerOperations(ledger, register) {
     id, confirmed: z.literal(true).describe('Set true only after the user has confirmed deletion of the identified expense.'),
   }, change, ({ id }) => ledger.deleteExpense(id));
 
-  register('get_monthly_budget', 'Check the applicable limit, spending, and remaining amount. Defaults to the current month.', {
+  register('list_tag_rules', 'List shared automatic tagging rules. Ended rules still match backdated entries. Archived tags are paused.', {}, read,
+    () => ledger.listTagRules());
+  register('create_tag_rule', 'Set a shared tag rule for agent entries on owner request. Ask for a missing end date. Inclusive expense dates, from defaults to today, empty categories means all.', {
+    tag: tagName, from: date.optional(), through: date, categories: z.array(category).optional(),
+  }, write, input => ledger.createTagRule(input));
+  register('extend_tag_rule', 'Extend a shared rule through a later date.', { id, through: date }, write,
+    ({ id, through }) => ledger.changeTagRule(id, through));
+  register('remove_tag_rule', 'Stop a shared rule by ID. Existing expense tags stay unchanged.', { id }, change,
+    ({ id }) => ledger.changeTagRule(id));
+
+  register('list_tags', 'List tag IDs, names, colors, latest expense dates, lifetime totals and counts. Totals may overlap.', {
+    includeArchived: z.boolean().default(false),
+  }, read, ({ includeArchived }) => ledger.listTags(includeArchived));
+
+  register('manage_tag', 'Rename, recolor, archive or restore a tag by ID. To merge, supply only id and mergeInto (destination ID).', {
+    id, name: tagName.optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    archived: z.boolean().optional(), mergeInto: id.optional(),
+  }, change, input => ledger.manageTag(input));
+
+  register('update_expense_tags', 'Preview expenses with list_expenses and get confirmation before adding or removing tags on those exact IDs.', {
+    expenseIds: z.array(id).min(1).max(100), tags: tagNames.min(1),
+    action: z.enum(['add', 'remove']), confirmed: z.literal(true),
+  }, change, input => ledger.updateTags(input));
+
+  register('get_monthly_budget', 'Check the applicable limit, spending, remaining amount, current pace and daily allowance. Defaults to the current month.', {
     month: month.optional(),
   }, read, ({ month }) => ledger.getMonthlyBudget(month));
 

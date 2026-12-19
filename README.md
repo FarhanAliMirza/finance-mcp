@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="src/hosted/web/icon.svg" width="64" height="64" alt="Finance MCP">
 
 # finance-mcp
 
@@ -25,6 +25,15 @@ The ledger starts empty. Its initial payment methods are Cash, Credit, UPI, and 
 - “How much did I spend this week?”
 - “Set my monthly budget to ₹20,000.”
 - “Add Google Pay under UPI.”
+- “Record ₹450 for lunch via UPI and tag it Delhi and Friends.”
+- “How much did I spend on food tagged Delhi?”
+- “How am I doing against this month's budget?”
+
+Enter optional tags separated by commas on the website. Open Expenses to filter by any or all tags, select purchases for a bulk change, or manage tags. Choose All dates for a lifetime tag report. Overview shows up to five recently used tags from this month and last month with their lifetime totals.
+
+Open Rules or ask an agent to create, extend or remove a rule. Try ?Tag food and travel expenses Delhi from December 10 through December 15.? All agents on the ledger apply matching rules by expense date, including late entries. Ask to skip automatic tags for one expense when needed. Website entries stay manual. Removing a rule leaves existing tags intact.
+
+With a current budget, Overview and Budget show your spending pace and the daily amount available including today. The server compares the percentage spent with the percentage of the month elapsed. See the [calculation and thresholds](docs/tags-and-spending-pace.md#pace-calculation).
 
 Run `npm test` to exercise the stdio tools against a temporary ledger.
 

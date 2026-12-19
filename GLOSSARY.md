@@ -39,3 +39,15 @@ The way an **Expense** was paid. The starting methods are Cash, Credit, UPI, and
 **Payment sub-method**
 
 A named option within a **Payment method**, such as Google Pay within UPI or NEFT within Bank Transfer.
+
+**Spending pace**
+
+How much the **Ledger owner** has spent so far this month compared with the share of the **Monthly budget** that would cover the same days at an even daily rate.
+
+**Tag**
+
+An optional label that groups **Expenses** across categories for review. A single **Expense** can have several tags, such as Delhi and Birthday.
+
+**Automatic tagging rule**
+
+A time-limited instruction from the **Ledger owner** to apply a **Tag** to **Expenses** recorded through an agent. The **Expense date** determines whether the rule applies, and the owner can restrict it to certain categories.

@@ -9,9 +9,16 @@ const monthTitle = month => date(month + '-01', { month: 'long', year: 'numeric'
 const option = (id, name, selected) =>
   `<option value="${escape(id)}" ${id === selected ? 'selected' : ''}>${escape(name)}</option>`;
 const current = () => ({ range: { period: 'this_month' } });
-const views = ['overview', 'expenses', 'budget', 'payments', 'agent'];
+const views = ['overview', 'expenses', 'budget', 'payments', 'agent', 'rules'];
 
 const paths = {
+  plus: 'M12 4v16M4 12h16',
+  pencil: 'M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
+  archive: 'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+  cash: 'M2 5h20v14H2zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M5 12h.5m13 0h.5',
+  upi: 'M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M8 9h8l-3-3m3 9H8l3 3',
+  bank: 'M2 9 12 3l10 6H2zm4 3v6m6-6v6m6-6v6M3 21h18',
+  wallet: 'M20 8H5a2 2 0 0 1 0-4h13v4M3 6v12a2 2 0 0 0 2 2h15V8m0 4h-5v4h5',
   prev: 'M15 6l-6 6 6 6',
   next: 'M9 6l6 6-6 6',
   Food: 'M4 3v6q0 3 3 3t3-3V3M7 3v18M19 21V3q-5 3-5 11h5',
@@ -80,7 +87,7 @@ function categoryChart(summary, limit, select, openBudget) {
         ${canSwitch ? ring(categories.slice(0, -1), summary.totalPaise, true) : ''}
         <div><strong id="share"></strong><span id="share-name"></span></div>
       </div>
-      <div class="legend">${categories.map(({category, totalPaise}, i) => `
+      <div class="legend" role="group" aria-labelledby="chart-title">${categories.map(({category, totalPaise}, i) => `
         <button class="group category" data-index="${i}">
           <span class="swatch" style="background:${categoryColors[category]}"></span>
           <span>${escape(category)}</span><span dir="ltr">${escape(percent(totalPaise, total))}</span>
@@ -89,12 +96,37 @@ function categoryChart(summary, limit, select, openBudget) {
       </div>
     </div>`;
   const arcs = chart.querySelectorAll('circle');
+  const legend = chart.querySelector('.legend');
+  const rows = legend.querySelectorAll('.category');
+  function updateEdges() {
+    const { scrollTop, scrollHeight, clientHeight } = legend;
+    legend.classList.toggle('more-above', scrollTop > 1);
+    legend.classList.toggle('more-below', scrollHeight - clientHeight - scrollTop > 1);
+  }
+  legend.addEventListener('scroll', updateEdges, { passive: true });
+  new ResizeObserver(updateEdges).observe(legend);
+  legend.onkeydown = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const visible = legend.querySelectorAll('.category:not(.excluded)');
+    const index = Number(event.target.dataset.index);
+    let next;
+    switch (event.key) {
+      case 'ArrowDown': next = Math.min(index + 1, visible.length - 1); break;
+      case 'ArrowUp': next = Math.max(index - 1, 0); break;
+      case 'Home': next = 0; break;
+      case 'End': next = visible.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    visible[next].focus();
+  };
   function highlight(index) {
     const item = index == null && useBudget
       ? { category: 'Remaining', totalPaise: remaining }
       : categories[index ?? 0];
     el('share').textContent = percent(item.totalPaise, total);
     el('share-name').textContent = item.category;
+    rows.forEach((row, i) => row.classList.toggle('highlighted', i === index));
     arcs.forEach(arc => arc.classList.toggle('dim', index != null && index !== Number(arc.dataset.index)));
   }
   highlight(null);
@@ -107,24 +139,40 @@ function categoryChart(summary, limit, select, openBudget) {
       el('chart-title').textContent = useBudget ? 'Monthly budget' : 'Share of spending';
       modes.forEach(mode => mode.setAttribute('aria-pressed', mode === button));
       chart.querySelectorAll('.wheel svg').forEach((svg, j) => svg.classList.toggle('inactive', i !== j));
-      chart.querySelectorAll('.category').forEach((row, j) => {
+      rows.forEach((row, j) => {
         const item = categories[j];
         const excluded = !useBudget && item.category === 'Remaining';
         row.classList.toggle('excluded', excluded);
         if (!excluded) row.querySelector('span[dir]').textContent = percent(item.totalPaise, total);
       });
+      updateEdges();
       highlight(null);
     };
   });
   const hover = matchMedia('(hover: hover) and (pointer: fine)');
+  // Scrolling a focused row into view can fire pointer events under a still mouse.
+  let keyboardFocus = false;
+  legend.addEventListener('wheel', () => { keyboardFocus = false; }, { passive: true });
   for (const target of chart.querySelectorAll('[data-index]')) {
     const index = Number(target.dataset.index);
     target.onpointerenter = event => {
-      if (hover.matches && event.pointerType !== 'touch') highlight(index);
+      if (!keyboardFocus && hover.matches && event.pointerType !== 'touch') highlight(index);
     };
-    target.onpointerleave = () => highlight(null);
-    target.onfocus = () => highlight(index);
-    target.onblur = () => highlight(null);
+    target.onpointermove = event => {
+      if (keyboardFocus && hover.matches && event.pointerType !== 'touch') {
+        keyboardFocus = false;
+        highlight(index);
+      }
+    };
+    target.onpointerleave = () => { if (!keyboardFocus) highlight(null); };
+    target.onfocus = () => {
+      keyboardFocus = target.matches(':focus-visible');
+      highlight(index);
+    };
+    target.onblur = () => {
+      keyboardFocus = false;
+      highlight(null);
+    };
     target.onclick = categories[index].category === 'Remaining' ? openBudget : () => select(categories[index].category);
   }
 }
@@ -184,7 +232,7 @@ export function openLedger(api, loadAgent) {
   }).observe(header);
   const page = el('ledger');
   const dialog = el('editor');
-  let context, view, month, generation = 0, options = [], filters = current();
+  let context, view, month, generation = 0, options = [], tags = [], filters = current();
   const name = id => options.find(item => item.id === id)?.name ?? 'Unspecified';
   const today = () => context.today.slice(0, 7);
   const active = () => options.filter(o => !o.archived);
@@ -251,6 +299,11 @@ export function openLedger(api, loadAgent) {
       el('add').disabled = false;
       if (view === 'agent') return;
       if (view === 'payments') return payments();
+      if (view === 'rules') {
+        const { rules } = await api('/rules');
+        if (id === generation) rulesPage(rules);
+        return;
+      }
       if (view === 'budget') {
         const budget = await api('/budget' + (month ? '?month=' + month : ''));
         if (id === generation) budgetPage(budget);
@@ -258,11 +311,13 @@ export function openLedger(api, loadAgent) {
       }
       const home = view === 'overview';
       const query = home ? monthQuery(month, today()) : filters;
-      const [summary, list, budget] = await Promise.all([
+      const [summary, list, budget, tagCatalog] = await Promise.all([
         api('/expenses/summary', query), api('/expenses/query', { ...query, limit: home ? 5 : 25 }),
         home && api('/budget' + (month ? '?month=' + month : '')),
+        api('/tags?includeArchived=true'),
       ]);
       if (id !== generation) return;
+      tags = tagCatalog.tags;
       if (home) overview(summary, list, budget);
       else historyPage(summary, list, id);
     } catch (error) {
@@ -271,6 +326,84 @@ export function openLedger(api, loadAgent) {
       page.innerHTML = `<p role="alert">${escape(error.message)}</p><button id="retry">Retry</button>`;
       el('retry').onclick = () => load();
     }
+  }
+
+  function pace(b) {
+    if (!b.pace) return '';
+    const { message, dailyAllowancePaise, daysLeft } = b.pace;
+    return `<div class="pace">${escape(message)}
+      ${b.remainingPaise > 0 ? `<strong>${money(dailyAllowancePaise)} ${daysLeft === 1 ? 'for today' : 'per day including today'}</strong>` : ''}</div>`;
+  }
+
+  const splitTags = value => value.split(',').map(t => t.trim()).filter(Boolean);
+  const tagInput = (names = []) => `<label>Tags (optional)<input name="tags" autocomplete="off"
+    placeholder="Delhi, Friends" value="${escape(names.join(', '))}"></label>`;
+  const tagLabel = t => `<span class="tag-label"><i style="background:${t.color}"></i>${escape(t.name)}</span>`;
+
+  function recentTags() {
+    const start = new Date(today() + '-01T00:00:00Z');
+    start.setUTCMonth(start.getUTCMonth() - 1);
+    const cutoff = start.toISOString().slice(0, 10);
+    const recent = tags.filter(t => !t.archived && t.lastUsed >= cutoff).slice(0, 5);
+    if (!recent.length) return '';
+    return `<section class="recent-tags"><div class="between"><h2>Recent tags</h2><small>All-time spending</small></div>
+      <div class="tag-list">${recent.map(t => `<button class="quiet" data-tag="${t.id}">
+        ${tagLabel(t)} <strong>${money(t.totalPaise)}</strong></button>`).join('')}</div></section>`;
+  }
+
+  function manageTags() {
+    const buttons = tags.map(t => `<button class="group" type="button" data-edit-tag="${t.id}">
+      <span class="between">${tagLabel(t)} <small>${t.archived ? 'Archived' : money(t.totalPaise)}</small></span></button>`).join('');
+    dialog.innerHTML = `<h2 id="editor-title">Manage tags</h2>${buttons}
+      <div class="dialog-actions"><button id="close-tags">Done</button></div>`;
+    if (!dialog.open) dialog.showModal();
+    el('close-tags').onclick = () => dialog.close();
+    for (const button of dialog.querySelectorAll('[data-edit-tag]')) {
+      button.onclick = () => editTag(tags.find(t => t.id === button.dataset.editTag));
+    }
+  }
+
+  function editTag(t) {
+    const targets = tags.filter(other => !other.archived && other.id !== t.id);
+    const path = '/tags/' + t.id;
+    const form = edit('Edit tag', `
+      <label>Name<input name="name" maxlength="80" required value="${escape(t.name)}"></label>
+      <label>Colour<input type="color" name="color" value="${t.color}"></label>
+      <label>Status<select name="status">${option('active','Active',t.archived ? '' : 'active')}
+        ${option('archived','Archived',t.archived ? 'archived' : '')}</select></label>
+      ${targets.length ? '<button type="button" class="text" id="merge">Merge into another tag</button>' : ''}`,
+    'Save tag', async ({ name, color, status }) => {
+      await api(path, { name, color, archived: status === 'archived' }, 'PATCH');
+      if (filters.tags) filters.tags = filters.tags.map(n => n === t.name ? name.trim() : n);
+      return { message: 'Tag saved.' };
+    });
+    if (targets.length) form.querySelector('#merge').onclick = () => {
+      edit('Merge ' + t.name, `<label>Keep this tag<select name="mergeInto" required>
+        <option value="">Choose a tag</option>${targets.map(x => option(x.id,x.name)).join('')}</select></label>
+        <p>All expenses tagged ${escape(t.name)} will move to the chosen tag. This cannot be undone.</p>`,
+      'Merge tags', async ({ mergeInto }) => {
+        await api(path, { mergeInto }, 'PATCH');
+        if (filters.tags) filters.tags = [...new Set(filters.tags.map(n => n === t.name ? targets.find(x => x.id === mergeInto).name : n))];
+        return { message: 'Tags merged.' };
+      }, true);
+    };
+  }
+
+  function bulkTags() {
+    const selected = [...page.querySelectorAll('[data-select]:checked')];
+    if (!selected.length) return notice('Select expenses to tag first.');
+    if (selected.length > 100) return notice('Select up to 100 expenses at a time.');
+    const preview = selected.map(input => `<li>${escape(input.getAttribute('aria-label'))}</li>`).join('');
+    edit('Review ' + selected.length + ' selected', `<ul class="tag-preview">${preview}</ul>
+      <label>Action<select name="action"><option value="add">Add tags</option><option value="remove">Remove tags</option></select></label>
+      <label>Tags<input name="tags" required autocomplete="off" placeholder="Delhi, Friends"></label>`,
+    'Confirm changes', async values => {
+      const names = splitTags(values.tags);
+      if (!names.length) throw new Error('Enter a tag name.');
+      await api('/expenses/tags', { action: values.action, tags: names, confirmed: true,
+        expenseIds: selected.map(input => input.dataset.select) });
+      return { message: 'Tags updated.' };
+    });
   }
 
   function budgetBar(b) {
@@ -282,10 +415,14 @@ export function openLedger(api, loadAgent) {
   }
 
   function rows(entries) {
-    return entries.map(e => `<button class="entry" data-entry="${escape(e.id)}">
+    return entries.map(e => `${view === 'expenses' ? `<div class="select-entry"><input type="checkbox" data-select="${e.id}"
+      aria-label="${escape(date(e.date) + ' · ' + e.description + ' · ' + money(e.amountPaise))}">` : ''}<button class="entry" data-entry="${escape(e.id)}">
       <span class="purchase">${icon(e.category)}<span><strong>${escape(e.description)}</strong>
       <small>${escape(e.category)} · ${escape(name(e.paymentMethodId))}${e.paymentSubMethodId ? ' / ' + escape(name(e.paymentSubMethodId)) : ''}</small>
-      <time>${date(e.date)}</time></span></span><strong dir="ltr">${money(e.amountPaise)}</strong></button>`).join('');
+      <time>${date(e.date)}</time>${e.tags?.length ? `<span class="entry-tags">${e.tags.map(n => {
+        const t = tags.find(item => item.name === n);
+        return t ? tagLabel(t) : escape(n);
+      }).join(' ')}</span>` : ''}</span></span><strong dir="ltr">${money(e.amountPaise)}</strong></button>${view === 'expenses' ? '</div>' : ''}`).join('');
   }
 
   function overview(s, list, b) {
@@ -301,27 +438,36 @@ export function openLedger(api, loadAgent) {
       <button id="next" aria-label="Next month" ${b.month === today() ? 'disabled' : ''}>${icon('next')}</button></div>
       <strong class="amount" dir="ltr">${money(s.totalPaise)}</strong>
       <p>${s.count ? 'Spent across ' + s.count + (s.count === 1 ? ' expense' : ' expenses') : 'Total spent'}</p>
-      <div class="budget-link">${b.limitPaise === null ? '<p>No budget set for this month.</p>' : `
+      <div class="budget-link"><div class="between">
+        ${b.limitPaise === null ? '<p>No budget set for this month.</p>' : `
         <div class="remaining ${b.remainingPaise < 0 ? 'danger' : ''}"><strong dir="ltr">${money(b.remainingPaise)}</strong>
-        ${b.remainingPaise < 0 ? 'over budget' : 'left'}</div>
+        ${b.remainingPaise < 0 ? 'over budget' : 'left'}</div>`}
+        <button class="text" id="budget-link">${b.limitPaise === null && b.month === today() ? 'Set monthly budget' : 'View budget'}</button>
+      </div>
+      ${b.limitPaise === null ? '' : `
         ${b.limitPaise > 0 ? `<progress aria-label="Budget used" max="${b.limitPaise}" value="${b.spentPaise}"></progress>` : ''}
         <p>${b.limitPaise > 0 ? escape(percent(b.spentPaise, b.limitPaise)) + ' of ' + money(b.limitPaise) + ' used' : 'Budget of ' + money(b.limitPaise)}</p>`}
-      <button class="text" id="budget-link">${b.limitPaise === null && b.month === today() ? 'Set monthly budget' : 'View budget'}</button></div>
+      ${pace(b)}</div>
       </div>
       ${showChart ? '<section id="categories"></section>' : '<div class="empty"><h2>No expenses this month</h2><p>Use Add expense to record a purchase.</p></div>'}
       </section>
+      ${b.month === today() ? recentTags() : ''}
       <div class="columns" ${s.count ? '' : 'hidden'}><section>
       <div class="between section-head"><h2>Recent expenses</h2><button class="text" id="all">View all</button></div>
       ${rows(list.expenses) || '<p>No purchases to show.</p>'}
       </section><aside>
       <div class="between section-head"><h2>Payment methods</h2></div>
       <div id="groups"></div></aside></div>`;
+    for (const button of page.querySelectorAll('[data-tag]')) {
+      button.onclick = () => navigate('expenses', { tags: [tags.find(t => t.id === button.dataset.tag).name] });
+    }
     if (showChart) categoryChart(s, b.limitPaise, category => {
       navigate('expenses', { ...monthQuery(b.month, today()), category });
     }, openBudget);
     if (spendingSelected) page.querySelector('.chart-mode button:last-child')?.click();
     if (previousMonth && previousMonth !== b.month) {
       page.querySelector('.wheel')?.classList.add('month-change');
+      el('groups').classList.add('month-change');
       if (focusedMonthButton) {
         const control = el(focusedMonthButton);
         (control.disabled ? el(focusedMonthButton === 'next' ? 'prev' : 'next') : control).focus({ preventScroll: true });
@@ -340,42 +486,95 @@ export function openLedger(api, loadAgent) {
     el('all').onclick = () => navigate('expenses', monthQuery(b.month, today()));
     el('budget-link').onclick = openBudget;
     function paymentsBreakdown() {
-      const groups = [];
-      for (const item of [...s.byPaymentMethod].sort((a,b) => b.totalPaise - a.totalPaise)) {
-        groups.push(item);
-        groups.push(...s.byPaymentSubMethod.filter(x => x.paymentMethodId === item.paymentMethodId));
-      }
-      el('groups').innerHTML = groups.map((item, i) => `
-        <button class="group ${item.paymentSubMethodId ? 'child' : ''}" data-group="${i}">
-        <span class="between"><span>${escape(item.name ?? item.category)}</span><strong>${money(item.totalPaise)}</strong></span>
-        <progress aria-hidden="true" max="${groups[0].totalPaise}" value="${item.totalPaise}"></progress></button>`).join('')
-        || '<p>Your first expense will appear here.</p>';
-      el('groups').onclick = event => {
-        const item = groups[event.target.closest('button')?.dataset.group];
-        if (item) navigate('expenses', { ...monthQuery(b.month, today()), category: item.category,
-          paymentMethodId: item.paymentMethodId, paymentSubMethodId: item.paymentSubMethodId });
-      };
+      if (!s.totalPaise) return;
+      const groups = el('groups');
+      const colors = ['#344fcb', '#078778', '#c7800b', '#915bc1', '#d75171', '#527491'];
+      const methods = [...s.byPaymentMethod].sort((a, b) => b.totalPaise - a.totalPaise);
+      methods.forEach((method, i) => {
+        const children = s.byPaymentSubMethod.filter(x => x.paymentMethodId === method.paymentMethodId)
+          .sort((a, b) => b.totalPaise - a.totalPaise);
+        const row = document.createElement('section');
+        row.className = 'payment-row';
+        row.innerHTML = `<button class="between text payment-heading"><span>${escape(method.name)}</span>
+          <strong dir="ltr">${money(method.totalPaise)}</strong></button>
+          <div class="payment-bar" aria-hidden="true"></div><div class="payment-legend"></div>`;
+        groups.append(row);
+        const heading = row.querySelector('button');
+        const bar = row.querySelector('.payment-bar');
+        const legend = row.querySelector('.payment-legend');
+        const open = child => navigate('expenses', { ...monthQuery(b.month, today()),
+          paymentMethodId: method.paymentMethodId, paymentSubMethodId: child?.paymentSubMethodId });
+        heading.onclick = () => open();
+
+        function addSegment(amount, color, child) {
+          const segment = document.createElement('span');
+          segment.style.flexGrow = amount;
+          segment.style.backgroundColor = color;
+          bar.append(segment);
+          if (!children.length) {
+            segment.onclick = heading.onclick;
+            segment.style.cursor = 'pointer';
+            return;
+          }
+          const key = document.createElement(child ? 'button' : 'span');
+          key.className = 'text payment-key';
+          const name = child?.name ?? 'Others';
+          const share = percent(amount, method.totalPaise);
+          key.innerHTML = `<i style="background:${color}"></i>${escape(name)} <small>${escape(share)}</small>`;
+          key.title = segment.title = money(amount);
+          legend.append(key);
+          if (child) {
+            segment.style.cursor = 'pointer';
+            key.setAttribute('aria-label', `${method.name} / ${name}, ${share}, ${money(amount)}`);
+            key.onclick = segment.onclick = () => open(child);
+          }
+          function highlight(active) {
+            segment.classList.toggle('selected', active);
+            key.classList.toggle('selected', active);
+          }
+          for (const target of [key, segment]) {
+            target.onpointerenter = event => {
+              if (event.pointerType !== 'touch') highlight(true);
+            };
+            target.onpointerleave = () => highlight(false);
+          }
+          key.onfocus = () => highlight(true);
+          key.onblur = () => highlight(false);
+        }
+        let direct = method.totalPaise;
+        children.forEach((child, j) => {
+          direct -= child.totalPaise;
+          addSegment(child.totalPaise, colors[(i + j) % colors.length], child);
+        });
+        if (direct) addSegment(direct, children.length ? '#cbd2e1' : colors[i % colors.length]);
+      });
     }
     paymentsBreakdown();
   }
 
   function historyPage(s, list, id) {
-    const r = filters.range;
-    const periods = { today: 'Today', this_week: 'This week', this_month: 'This month', last_n_days: 'Last N days', custom: 'Custom dates' };
-    page.innerHTML = `<h1>Expenses</h1><form id="filters">
+    const r = filters.range ?? { period: 'all' };
+    const periods = { today: 'Today', this_week: 'This week', this_month: 'This month', last_n_days: 'Last N days', custom: 'Custom dates', all: 'All dates (tag required)' };
+    page.innerHTML = `<div class="between"><h1>Expenses</h1>${tags.length ? '<button class="text" id="manage-tags">Manage tags</button>' : ''}</div><form id="filters">
       <label>Period<select name="period">${Object.entries(periods).map(([k,v]) => option(k,v,r.period)).join('')}</select></label>
       <label>Category<select name="category"><option value="">All categories</option>${context.categories.map(c => option(c,c,filters.category)).join('')}</select></label>
       <label>Payment<select name="payment"><option value="">All payments</option>${option('none','Unspecified',filters.paymentMethodId === null ? 'none' : '')}
       ${options.map(o => option(o.id, (o.parentId ? name(o.parentId) + ' / ' : '') + o.name + (o.archived ? ' (archived)' : ''),filters.paymentSubMethodId ?? filters.paymentMethodId)).join('')}</select></label>
       <label>Description<input type="search" maxlength="500" name="search" placeholder="Search expenses" value="${escape(filters.descriptionContains ?? '')}"></label>
+      ${tagInput(filters.tags)}
+      <label>Match<select name="tagMatch">${option('any','Any tag',filters.tagMatch)}${option('all','All tags',filters.tagMatch)}</select></label>
       <label>Days<input type="number" min="1" max="3660" name="days" required value="${r.days ?? 7}"></label>
-      <label>From<input type="date" name="from" required value="${s.from}"></label>
-      <label>Through<input type="date" name="through" required value="${s.through}"></label>
+      <label>From<input type="date" name="from" required value="${filters.range ? s.from : context.today}"></label>
+      <label>Through<input type="date" name="through" required value="${filters.range ? s.through : context.today}"></label>
       <button>Apply</button><button type="button" class="quiet" id="clear">Clear</button></form>
       <div class="between section-head"><h2>${s.count} ${s.count === 1 ? 'expense' : 'expenses'}</h2><strong>${money(s.totalPaise)}</strong></div>
-      <p>${date(s.from)} to ${date(s.through)}</p>
+      <div class="between"><p>${filters.range ? date(s.from) + ' to ' + date(s.through) : 'All dates'}</p>
+      ${s.count ? '<button class="text" id="bulk-tags">Tag selected</button>' : ''}</div>
+      ${filters.tags && s.count ? `<div class="tag-list">${s.byCategory.map(c => `<span>${escape(c.category)} · ${money(c.totalPaise)}</span>`).join('')}</div>` : ''}
       <div id="entries">${rows(list.expenses) || '<p>No matches. Try another period or clear the filters.</p>'}</div>
       <button id="more" class="quiet" ${list.nextOffset === null ? 'hidden' : ''}>Load more</button>`;
+    if (tags.length) el('manage-tags').onclick = manageTags;
+    if (s.count) el('bulk-tags').onclick = bulkTags;
     const form = el('filters');
     const fields = form.elements;
     fields.period.onchange = () => {
@@ -387,11 +586,14 @@ export function openLedger(api, loadAgent) {
     el('clear').onclick = () => navigate('expenses');
     form.onsubmit = event => {
       event.preventDefault();
-      const { payment, search, category, days, ...range } = Object.fromEntries(new FormData(form));
+      const { payment, search, category, days, tags: rawTags, tagMatch, ...range } = Object.fromEntries(new FormData(form));
       if (days) range.days = Number(days);
       if (range.from > range.through) return notice('Choose an end date on or after the start date.');
       const chosen = options.find(o => o.id === payment);
-      filters = { range, category: category || undefined, descriptionContains: search.trim() || undefined,
+      const names = splitTags(rawTags);
+      if (range.period === 'all' && !names.length) return notice('Choose a tag to search all dates.');
+      filters = { range: range.period === 'all' ? undefined : range,
+        ...(names.length ? { tags: names, tagMatch } : {}), category: category || undefined, descriptionContains: search.trim() || undefined,
         paymentMethodId: payment === 'none' ? null : chosen?.parentId ?? chosen?.id,
         paymentSubMethodId: chosen?.parentId ? payment : undefined };
       notice('');
@@ -447,7 +649,7 @@ export function openLedger(api, loadAgent) {
 
   async function checkExpense(e) {
     const latest = await api('/expenses/' + e.id);
-    if (Object.keys(e).some(key => latest.expense[key] !== e[key])) {
+    if (Object.keys(e).some(key => JSON.stringify(latest.expense[key]) !== JSON.stringify(e[key]))) {
       throw new Error('This expense changed. Close this form and reopen the expense to review it.');
     }
   }
@@ -461,20 +663,21 @@ export function openLedger(api, loadAgent) {
       <div class="pair">
       <label>Category<select name="category" required><option value="">Choose category</option>${context.categories.map(c => option(c,c,e?.category)).join('')}</select></label>
       <label>Expense date<input type="date" name="date" required value="${e?.date ?? context.today}"></label></div>
+      ${tagInput(e?.tags)}
       <label>Payment method<select name="method" required><option value="">How did you pay?</option>
       ${methods.map(o => option(o.id,o.name + (o.archived ? ' (archived)' : ''),e?.paymentMethodId)).join('')}
       ${option('skip','Skip payment method',e?.paymentMethodId === null ? 'skip' : '')}</select></label>
       <label>Sub-method<select name="sub"></select></label>
       ${e ? '<button type="button" id="delete" class="text danger">Delete expense</button>' : ''}`,
     e ? 'Save changes' : 'Save expense', async values => {
-      const data = { amountPaise: paise(values.amount), description: values.description.trim(),
+      const data = { tags: splitTags(values.tags), amountPaise: paise(values.amount), description: values.description.trim(),
         date: values.date, category: values.category, paymentMethodId: values.method === 'skip' ? null : values.method,
         paymentSubMethodId: values.sub || null };
       if (!data.amountPaise) throw new Error('Enter an amount above zero.');
       if (!data.description) throw new Error('Enter a description.');
       let result;
       if (e) {
-        const changes = Object.fromEntries(Object.entries(data).filter(([k,v]) => v !== e[k]));
+        const changes = Object.fromEntries(Object.entries(data).filter(([k,v]) => JSON.stringify(v) !== JSON.stringify(e[k])));
         if (!Object.keys(changes).length) throw new Error('Change a field before saving.');
         await checkExpense(e);
         result = await api('/expenses/' + e.id, { changes }, 'PATCH');
@@ -485,7 +688,7 @@ export function openLedger(api, loadAgent) {
         try {
           result = await api('/expenses', { ...data, requestKey: pending.requestKey });
         } catch (error) {
-          if (error.status === 400 || error.code?.startsWith('invalid_payment')) pending = undefined;
+          if (error.status === 400 || error.code === 'tag_archived' || error.code?.startsWith('invalid_payment')) pending = undefined;
           if (error.name === 'TimeoutError' || error instanceof TypeError) {
             throw new Error('We could not confirm the save. Retry with the same details or check Expenses.');
           }
@@ -519,12 +722,58 @@ export function openLedger(api, loadAgent) {
     if (id) expenseForm((await api('/expenses/' + id)).expense);
   }));
 
+  function rulesPage(rules) {
+    const status = r => r.archived ? 'Paused (archived tag)' : r.through < context.today ? 'Ended'
+      : r.from > context.today ? 'Upcoming' : 'Active';
+    page.innerHTML = `<section class="narrow rules">
+      <div class="between"><h1>Tagging rules</h1><button id="new-rule">+ New rule</button></div>
+      <p>All connected agents add every matching tag. The expense date counts, even for late entries. Website entries stay manual.</p>
+      ${rules.map((r, i) => `<article class="between">
+        <div><strong>${tagLabel({ name: r.tag, color: r.color })}</strong> &middot; ${escape(r.categories.join(', ') || 'All categories')}
+        <p>${date(r.from)} ? ${date(r.through)} &middot; ${status(r)}</p></div>
+        <div class="between"><button class="quiet" data-extend="${i}">Extend</button>
+        <button class="quiet" data-remove="${i}">Remove</button></div></article>`).join('') ||
+        '<div class="empty"><h2>No rules yet</h2><p>Create a rule here or ask your agent to tag a trip through its last day.</p></div>'}
+      </section>`;
+    el('new-rule').onclick = () => {
+      const form = edit('New tagging rule', `
+        <label>Tag<input required name="tag" maxlength="80" pattern="[^,]+" placeholder="Delhi"></label>
+        <label>From<input required type="date" name="from" value="${context.today}"></label>
+        <label>Through<input required type="date" name="through" min="${context.today}"></label>
+        <fieldset class="rule-scope"><legend>Categories (leave blank for all)</legend>
+          ${context.categories.map(c => `<label><input type="checkbox" name="category" value="${c}">${c}</label>`).join('')}
+        </fieldset>`, 'Create rule', async ({ tag, from, through }) => {
+        await api('/rules', { tag, from, through, categories: new FormData(form).getAll('category') });
+        return { message: 'Tagging rule saved.' };
+      });
+      form.elements.from.oninput = () => { form.elements.through.min = form.elements.from.value; };
+    };
+    for (const button of page.querySelectorAll('[data-extend]')) {
+      const r = rules[button.dataset.extend];
+      button.onclick = () => edit('Extend ' + r.tag, `<p>Currently through ${date(r.through)}</p>
+        <label>New end date<input required type="date" name="through" min="${r.through}"></label>`,
+      'Extend rule', async values => {
+        await api('/rules/' + r.id, values, 'PATCH');
+        return { message: 'Rule extended.' };
+      });
+    }
+    for (const button of page.querySelectorAll('[data-remove]')) {
+      const r = rules[button.dataset.remove];
+      button.onclick = () => edit('Remove rule for ' + r.tag + '?',
+        '<p>All agents will stop using this rule. Existing expense tags will stay in place.</p>',
+        'Remove rule', async () => {
+          await api('/rules/' + r.id + '/remove', {});
+          return { message: 'Rule removed.' };
+        }, true);
+    }
+  }
+
   function budgetPage(b) {
     page.innerHTML = `<div class="narrow"><h1>Budget</h1>
       <label>Month<input id="month" type="month" value="${b.month}" max="${today()}"></label>
       <section class="statement"><h2>${monthTitle(b.month)}</h2>
       <strong class="amount">${money(b.spentPaise)}</strong><p>Spent this month</p>
-      ${budgetBar(b)}${b.effectiveMonth ? `<p>Limit since ${monthTitle(b.effectiveMonth)}</p>` : ''}</section>
+      ${budgetBar(b)}${pace(b)}${b.effectiveMonth ? `<p>Limit since ${monthTitle(b.effectiveMonth)}</p>` : ''}</section>
       <div class="between"><button id="limit">${b.month !== today() ? 'Return to current month' : b.limitPaise === null ? 'Set monthly budget' : 'Change budget'}</button>
       <button id="show" class="text">View expenses</button></div></div>`;
     el('month').onchange = event => {
@@ -546,16 +795,39 @@ export function openLedger(api, loadAgent) {
     };
   }
 
+  const expandedMethods = new Set();
   function payments() {
-    const row = o => `<div class="between method ${o.parentId ? 'child' : ''}"><strong>${escape(o.name)}</strong>
-      <div>${o.parentId ? '' : `<button class="text" data-child="${o.id}">Add sub-method</button>`}
-      <button class="text" data-rename="${o.id}">Rename</button>
-      <button class="text" data-archive="${o.id}">Archive</button></div></div>`;
+    const symbols = new Map([['cash', 'cash'], ['credit', 'Other'], ['upi', 'upi'], ['bank-transfer', 'bank']]);
+    function actions(o) {
+      const action = (key, symbol, text) => {
+        const label = escape(text + ' ' + o.name);
+        return `<button data-${key}="${o.id}" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
+      };
+      return `<div class="method-actions">
+        ${o.parentId ? '' : action('child', 'plus', 'Add submethod to')}
+        ${action('rename', 'pencil', 'Rename')}${action('archive', 'archive', 'Archive')}</div>`;
+    }
+    function row(o) {
+      const children = active().filter(c => c.parentId === o.id);
+      const label = `<span class="method-symbol">${icon(symbols.get(o.id) ?? 'wallet')}</span><strong>${escape(o.name)}</strong>`;
+      const head = children.length ? `<details data-method="${o.id}" ${expandedMethods.has(o.id) ? 'open' : ''}>
+        <summary class="method-name">${label}<span class="method-count">${children.length}</span>${icon('next')}</summary>
+        <div class="submethods">${children.map(c => `<div><span>${escape(c.name)}</span>${actions(c)}</div>`).join('')}</div>
+      </details>` : `<div class="method-name">${label}</div>`;
+      return `<section class="method">${head}${actions(o)}</section>`;
+    }
     const archived = options.filter(o => o.archived);
-    page.innerHTML = `<div class="narrow"><h1>Payment methods</h1><button id="new-method">Add method</button>
-      ${active().filter(o => !o.parentId).map(o => row(o) + active().filter(c => c.parentId === o.id).map(row).join('')).join('')}
-      ${archived.length ? '<h2>Archived</h2>' + archived.map(o =>
-        `<p>${escape(o.parentId ? name(o.parentId) + ' / ' : '')}${escape(o.name)}</p>`).join('') : ''}</div>`;
+    page.innerHTML = `<div class="narrow methods"><div class="between"><h1>Payment methods</h1>
+      <button id="new-method" title="Add payment method" aria-label="Add payment method">${icon('plus')}</button></div>
+      ${active().filter(o => !o.parentId).map(row).join('')}
+      ${archived.length ? `<details class="archived-methods"><summary>${icon('archive')} Archived (${archived.length}) ${icon('next')}</summary>
+        ${archived.map(o => `<p>${escape(o.parentId ? name(o.parentId) + ' / ' : '')}${escape(o.name)}</p>`).join('')}</details>` : ''}</div>`;
+    for (const group of page.querySelectorAll('[data-method]')) {
+      group.ontoggle = () => {
+        if (group.open) expandedMethods.add(group.dataset.method);
+        else expandedMethods.delete(group.dataset.method);
+      };
+    }
     page.querySelector('.narrow').onclick = event => {
       const button = event.target.closest('button');
       if (!button) return;
@@ -571,6 +843,7 @@ export function openLedger(api, loadAgent) {
         'Save', async values => {
           if (rename) await api('/payment-options/' + rename, values, 'PATCH');
           else await api('/payment-options', { ...values, parentId: child });
+          if (child) expandedMethods.add(child);
           return { message: 'Payment option saved.' };
         });
     };

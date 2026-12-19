@@ -22,19 +22,33 @@ export async function linkAccount(pool, issuer, userId, existingId) {
   });
 }
 
-export function installAuth(app, pool, origin, issuer, jwtKey) {
+export function isPrivateLanOrigin(value) {
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (url.protocol !== 'http:' || url.origin !== value) return false;
+  const parts = url.hostname.split('.').map(Number);
+  if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  const [first, second] = parts;
+  return first === 10 || (first === 192 && second === 168) || (first === 172 && second >= 16 && second <= 31);
+}
+
+export function originAllowed(candidate, origin, lanAccess = false) {
+  return candidate === origin || (lanAccess && isPrivateLanOrigin(candidate));
+}
+
+export function installAuth(app, pool, origin, issuer, jwtKey, lanAccess = false) {
   if (!origin.startsWith('https:') && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) {
     throw new Error('APP_ORIGIN requires HTTPS outside localhost.');
   }
   app.use(['/api/keys', '/api/ledger'], async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (!issuer) return res.status(503).json({ message: 'Sign-in is unavailable.' });
-    if (!['GET', 'HEAD'].includes(req.method) && req.get('Origin') !== origin) return res.sendStatus(403);
+    if (!['GET', 'HEAD'].includes(req.method) && !originAllowed(req.get('Origin'), origin, lanAccess)) return res.sendStatus(403);
     const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(req.get('Authorization'))?.[1];
-    const claims = token && await verifyToken(token, { jwtKey, authorizedParties: [origin] }).catch(() => null);
+    const claims = token && await verifyToken(token, { jwtKey }).catch(() => null);
     // Clerk also accepts template tokens. Only a session token can open the dashboard.
     const category = claims && JSON.parse(Buffer.from(token.split('.')[0], 'base64url')).cat;
-    if (category !== 'cl_B7d4PD111AAA' || claims.iss !== issuer || claims.azp !== origin || !claims.sid ||
+    if (category !== 'cl_B7d4PD111AAA' || claims.iss !== issuer || !originAllowed(claims.azp, origin, lanAccess) || !claims.sid ||
         !userPattern.test(claims.sub) || claims.sts === 'pending' || !Number.isFinite(claims.exp)) {
       return res.status(401).json({ message: 'Reload the page to sign in again.' });
     }

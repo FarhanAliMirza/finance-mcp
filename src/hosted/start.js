@@ -10,6 +10,7 @@ const app = createHostedApp({
   jwtKey: process.env.CLERK_JWT_KEY?.replaceAll('\\n', '\n'),
   pool, origin: APP_ORIGIN,
   keyManagementEnabled: process.env.FINANCE_ENABLE_KEY_MANAGEMENT === 'true',
+  lanAccess: process.env.FINANCE_LAN_ACCESS === 'true',
 });
 await migrate(pool);
 const server = app.listen(Number(PORT), '0.0.0.0', () => console.log(`Finance MCP is listening on port ${PORT}`));

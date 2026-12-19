@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -80,8 +80,21 @@ test('linked owners can use their ledger with key management off', { skip: !proc
   assert.equal((await catalog.json()).options.length, 4);
   const data = { amountPaise: 15025, category: 'Food', description: 'Coffee', requestKey: randomUUID(), paymentMethodId: 'upi' };
   assert.equal((await request(path, token, { ...data, accountId: b })).status, 400);
+  const rules = '/api/ledger/rules';
+  const rule = await (await request(rules, token, { tag: 'Manual only', through: '2099-01-01' })).json();
+  assert.ok(rule.id);
+  assert.deepEqual((await (await request(rules, other)).json()).rules, []);
   const { expense } = await (await request(path, token, data)).json();
+  assert.deepEqual(expense.tags, []);
+  assert.equal((await request(rules + '/' + rule.id + '/remove', token, {})).status, 200);
   assert.equal((await (await request(path, token, data)).json()).replayed, true);
+  const bulk = { expenseIds: [expense.id], tags: ['Mumbai'], action: 'add', confirmed: true };
+  assert.equal((await request(path + '/tags', other, bulk)).status, 404);
+  assert.equal((await request(path + '/tags', token, bulk)).status, 200);
+  const { tags } = await (await request('/api/ledger/tags', token)).json();
+  assert.equal(tags[0].name, 'Mumbai');
+  assert.equal((await request('/api/ledger/tags/' + tags[0].id, token, { archived: true }, origin, 'PATCH')).status, 200);
+  assert.deepEqual((await (await request('/api/ledger/tags', token)).json()).tags.map(t => t.name), ['Manual only']);
   const item = path + '/' + expense.id;
   const edit = { changes: { amountPaise: 20000 } };
   assert.equal((await request(item, other)).status, 404);

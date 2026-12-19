@@ -36,6 +36,13 @@ export function ledgerRoutes(pool) {
   route('get', '/expenses/:id', 'get_expense', req => req.params);
   route('patch', '/expenses/:id', 'edit_expense', withId);
   route('post', '/expenses/:id/delete', 'delete_expense', withId);
+  route('get', '/rules', 'list_tag_rules', () => ({}));
+  route('post', '/rules', 'create_tag_rule');
+  route('patch', '/rules/:id', 'extend_tag_rule', withId);
+  route('post', '/rules/:id/remove', 'remove_tag_rule', withId);
+  route('get', '/tags', 'list_tags', req => ({ includeArchived: req.query.includeArchived === 'true' }));
+  route('patch', '/tags/:id', 'manage_tag', withId);
+  route('post', '/expenses/tags', 'update_expense_tags');
   route('get', '/budget', 'get_monthly_budget', req => req.query);
   route('put', '/budget', 'set_monthly_budget');
   route('get', '/payment-options', 'list_payment_options', req => ({
