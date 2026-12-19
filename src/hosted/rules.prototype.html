@@ -1,0 +1,119 @@
+﻿<!doctype html>
+<!-- Throwaway prototype: should tagging live on Rules, in Agent, or in conversation? ?variant=A/B/C -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Automatic tagging · Finance MCP prototype</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:900px;font:15px/1.5 var(--font-sans,system-ui);color:var(--foreground,#161923);padding-bottom:90px;--line:var(--border,#e2e5eb);--blue:var(--primary,#304fce);--soft:var(--secondary,#f5f6fa)}
+header,nav,.row,form,.group,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{padding:16px 0 8px;font-size:18px;letter-spacing:-.5px}
+nav{gap:22px;font-size:14px;border-bottom:1px solid var(--line);color:var(--muted-foreground,#606676)}
+nav span{padding:10px 0}nav b{color:var(--blue);padding:10px 0 8px;border-bottom:2px solid}
+h1,h2,p{margin:0}h1{font-size:28px;letter-spacing:-1px}h2{font-size:18px;letter-spacing:-.4px}
+small,p,label,summary{color:var(--muted-foreground,#606676);font-size:14px}
+section{margin-top:24px}article{padding:15px 0;border-bottom:1px solid var(--line)}
+button,input,select{font:inherit;font-size:14px;padding:8px 11px;border-radius:7px;border:1px solid var(--line);background:var(--card,white);color:inherit;max-width:100%}
+button,summary{cursor:pointer;font-weight:550}button:hover{border-color:var(--blue)}
+.primary,footer{background:var(--blue);color:var(--primary-foreground,white);border-color:transparent}
+.tag{display:inline-block;border-radius:6px;padding:2px 9px;background:#e6edff;color:#28489f;font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.t1{background:#dbf4ea;color:#176348}.t2{background:#fceaca;color:#834815}
+.panel{background:var(--soft);border-radius:12px;padding:16px}
+form{align-items:end;margin:14px 0}label{display:grid;gap:4px}label:has([type=checkbox]){display:flex;align-items:center;min-height:36px}
+output{display:block;font-weight:550;margin:10px 0}
+footer{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);border-radius:50px;padding:5px;box-shadow:0 4px 16px #0002;flex-wrap:nowrap;white-space:nowrap;font-size:14px;background:var(--foreground,#161923);color:var(--background,white)}
+footer button{background:none;border:none;font-size:20px;padding:4px 12px}footer button:hover{background:#8885;border-radius:50px}
+dialog{color:inherit;background:var(--card,white);border:0;border-radius:14px;width:min(450px,94vw);padding:24px}dialog::backdrop{background:#10183055}
+dialog form{display:grid}dialog .group{margin-top:8px}
+.bubble{width:fit-content;max-width:90%;margin:12px 0;padding:12px 16px;border-radius:15px;background:var(--soft)}
+.me{margin-left:auto;background:#e6edff;color:#28489f}
+details{margin-top:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+@media(max-width:550px){nav{gap:12px;font-size:13px}h1{font-size:23px}header small{font-size:12px}.row{gap:8px}}
+@media(min-width:1px){body.local{width:94%;padding-top:8px}}
+</style>
+<header><strong>Finance MCP</strong><small>Prototype · 19 Dec 2026</small></header>
+<nav></nav><main></main><dialog></dialog><footer></footer>
+<script>
+const $=s=>document.querySelector(s), local=location.protocol==='file:'
+if(local)document.body.className='local'
+const names={A:'Rules page',B:'Agent settings',C:'Conversation'}
+let v=new URLSearchParams(location.search).get('variant')
+if(!Object.hasOwn(names,v))v='A'
+const cats='Food Travel Utilities Shopping Medical Subscription Entertainment Gift Investment Other'.split(' ')
+const rules=[
+ {tag:'Delhi',start:'2026-12-10',end:'2026-12-15',cats:[]},
+ {tag:'Work',start:'2026-12-01',end:'2026-12-31',cats:['Food','Travel']},
+ {tag:'Gifts',start:'2026-12-16',end:'2026-12-25',cats:['Shopping']}
+]
+let draft={date:'2026-12-12',cat:'Food',source:'Agent 1',skip:false}, expenses=[],message=''
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const date=d=>new Date(d+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',...(d.startsWith('2026')?{}:{year:'numeric'})})
+const chip=t=>'<span class="tag t'+rules.findIndex(r=>r.tag===t)%3+'">'+esc(t)+'</span>'
+const scope=r=>r.cats.join(', ')||'All categories'
+const period=r=>date(r.start)+' – '+date(r.end)
+const status=r=>r.cancelled?'Cancelled':r.end<'2026-12-19'?'Ended':r.start>'2026-12-19'?'Upcoming':'Active'
+const actions=i=>rules[i].cancelled?'':'<div class="group"><button onclick="edit('+i+')">Extend</button><button onclick="cancelRule('+i+')">Cancel rule</button></div>'
+const add='<button class="primary" onclick="edit()">+ New rule</button>'
+function VariantA(){
+ return '<div class="row"><h1>Tagging rules</h1>'+add+'</div><p>All connected agents use these rules. Every match adds a tag.</p>'+
+ rules.map((r,i)=>'<article class="row"><div>'+chip(r.tag)+' &nbsp; '+scope(r)+'<p>'+period(r)+' · '+status(r)+'</p></div>'+actions(i)+'</article>').join('')
+}
+function VariantB(){
+ return '<h1>Agent</h1><p>MCP server connected · 2 agents share this ledger</p><section class="panel"><div class="row"><h2>Automatic tags</h2>'+add+'</div><p>Choose a tag to see when agents apply it.</p>'+
+ [...new Set(rules.map(r=>r.tag))].map(t=>'<details><summary>'+chip(t)+' &nbsp; '+rules.filter(r=>r.tag===t&&!r.cancelled).map(scope).join(' · ')+'</summary>'+rules.map((r,i)=>r.tag===t?'<article class="row"><div>'+period(r)+' · '+status(r)+'<p>'+scope(r)+'</p></div>'+actions(i)+'</article>':'').join('')+'</details>').join('')+'</section>'
+}
+function VariantC(){
+ return '<h1>Ledger assistant</h1><div class="bubble me">What will you tag automatically?</div><div class="bubble">I use the purchase date, even for late entries. Here are the rules I share with your other agents.'+
+ rules.map((r,i)=>'<article>'+chip(r.tag)+' &nbsp; '+scope(r)+' from '+date(r.start)+' through '+date(r.end)+'. '+status(r)+actions(i)+'</article>').join('')+'</div><div class="row"><small>Simulated conversation</small><button onclick="edit()">Tag expenses for me…</button></div>'
+}
+function edit(i){
+ const r=rules[i], d=$('dialog')
+ d.innerHTML='<h2>'+(r?'Extend '+esc(r.tag):v==='C'?'What should I tag?':'New tagging rule')+'</h2><form>'+
+ (r?'<p>'+scope(r)+' · '+period(r)+'</p>':'<label>Tag<input name="tag" required pattern=".*\\S.*" placeholder="Mumbai"></label><label>From<input type="date" name="start" required value="2026-12-19"></label><details><summary>Limit categories · defaults to all</summary><div class="group">'+cats.map(c=>'<label><input type="checkbox" name="cats" value="'+c+'">'+c+'</label>').join('')+'</div></details>')+
+ '<label>Through which date?<input type="date" name="end" required></label><div class="group"><button class="primary">'+(r?'Extend rule':'Create rule')+'</button><button type="button" onclick="this.closest(\'dialog\').close()">Back</button></div></form>'
+ const f=d.querySelector('form')
+ if(r)f.elements.end.min=new Date(Date.parse(r.end)+86400000).toISOString().slice(0,10)
+ else {f.elements.end.min=f.elements.start.value;f.elements.start.onchange=e=>f.elements.end.min=e.target.value}
+ f.onsubmit=e=>{
+ e.preventDefault()
+ const data=new FormData(f),end=data.get('end')
+ if(r)r.end=end
+ else {const tag=data.get('tag').trim();rules.push({tag:rules.find(x=>x.tag.toLowerCase()===tag.toLowerCase())?.tag||tag,start:data.get('start'),end,cats:data.getAll('cats')})}
+ message=(r?'Extended ':'Created ')+chip((r||rules.at(-1)).tag)+' through '+date(end)+'.'
+ d.close();render()
+ }
+ d.showModal()
+}
+function cancelRule(i){rules[i].cancelled=true;message='Cancelled '+chip(rules[i].tag)+'. Existing tags stay in place.';render()}
+function match(){
+ return [...new Set(rules.filter(r=>!draft.skip&&draft.source!=='Website'&&!r.cancelled&&r.start<=draft.date&&draft.date<=r.end&&(!r.cats.length||r.cats.includes(draft.cat))).map(r=>r.tag))]
+}
+const options=(list,value)=>list.map(x=>'<option '+(value===x?'selected':'')+'>'+x+'</option>').join('')
+function preview(){
+ $('#tags').innerHTML=match().map(chip).join(' ')||'No automatic tags'
+ $('pre').textContent=JSON.stringify({variant:v,rules,draft,automaticTags:match(),expenses},null,2)
+}
+function render(){
+ $('nav').innerHTML=['Overview','Expenses','Budget','Agent',...v==='A'?['Rules']:[]].map(x=>x===(v==='A'?'Rules':'Agent')?'<b>'+x+'</b>':'<span>'+x+'</span>').join('')
+ $('main').innerHTML='<section>'+({A:VariantA,B:VariantB,C:VariantC}[v])()+'</section><output role="status" id="feedback">'+message+'</output><section class="panel"><div class="row"><h2>Try an expense</h2><small>Sample ledger · ₹450</small></div><p>Record it today for an earlier date. Even an ended rule can match.</p><form id="sample"><label>Recorded via<select name="source">'+options(['Agent 1','Agent 2','Website'],draft.source)+'</select></label><label>Expense date<input required type="date" name="date" value="'+draft.date+'"></label><label>Category<select name="cat">'+options(cats,draft.cat)+'</select></label><label><input type="checkbox" name="skip" '+(draft.skip?'checked':'')+'>Skip auto-tagging</label></form><div class="row"><div><small>Automatic tags</small><output id="tags"></output></div><button class="primary" form="sample">Record ₹450</button></div></section>'+
+ expenses.map((e,i)=>'<article class="row"><div>₹450 · '+e.cat+' · '+date(e.date)+'<p>'+e.source+' · '+(e.tags.map(chip).join(' ')||'No tags')+'</p></div><button onclick="changeExpense('+i+')">Edit expense</button></article>').join('')+'<details><summary>Inspect sample state</summary><pre></pre></details>'
+ const f=$('#sample')
+ f.oninput=()=>{draft={source:f.elements.source.value,date:f.elements.date.value,cat:f.elements.cat.value,skip:f.elements.skip.checked};preview()}
+ f.onsubmit=e=>{e.preventDefault();const tags=match();expenses.unshift({...draft,tags});message='Recorded ₹450. '+(tags.length?'Automatically tagged '+tags.map(chip).join(' '):'No automatic tags applied.');draft.skip=false;render()}
+ $('footer').innerHTML='<button aria-label="Previous variant" onclick="cycle(-1)">←</button>'+v+' · '+names[v]+'<button aria-label="Next variant" onclick="cycle(1)">→</button>'
+ preview()
+}
+function changeExpense(i){
+ const e=expenses[i],d=$('dialog')
+ d.innerHTML='<h2>Edit expense</h2><p>Existing tags stay unchanged.</p><form><input aria-label="Expense date" required type="date" value="'+e.date+'"><select aria-label="Category">'+options(cats,e.cat)+'</select><button class="primary">Save</button></form>'
+ d.querySelector('form').onsubmit=event=>{event.preventDefault();e.date=d.querySelector('input').value;e.cat=d.querySelector('select').value;message='Expense updated. Tags preserved.';d.close();render()}
+ d.showModal()
+}
+function cycle(n){
+ v='ABC'[('ABC'.indexOf(v)+n+3)%3]
+ try{const url=new URL(location.href);url.searchParams.set('variant',v);history.replaceState(null,'',url)}catch{}
+ render()
+}
+document.onkeydown=e=>{if(!$('dialog').open&&!e.target.closest('input,textarea,select,[contenteditable]')&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();cycle(e.key==='ArrowLeft'?-1:1)}}
+render()
+</script></html>
