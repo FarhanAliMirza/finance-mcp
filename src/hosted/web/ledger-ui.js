@@ -1,3 +1,5 @@
+import { openCalendar, periodLabel } from './calendar.js';
+
 const el = id => document.getElementById(id);
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -12,6 +14,7 @@ const current = () => ({ range: { period: 'this_month' } });
 const views = ['overview', 'expenses', 'budget', 'payments', 'agent', 'rules'];
 
 const paths = {
+  calendar: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18',
   plus: 'M12 4v16M4 12h16',
   pencil: 'M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
   archive: 'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
@@ -336,7 +339,7 @@ export function openLedger(api, loadAgent) {
   }
 
   const splitTags = value => value.split(',').map(t => t.trim()).filter(Boolean);
-  const tagInput = (names = []) => `<label>Tags (optional)<input name="tags" autocomplete="off"
+  const tagInput = (names = [], required = false) => `<label>Tags (${required ? 'required for all dates' : 'optional'})<input name="tags" autocomplete="off" ${required ? 'required' : ''}
     placeholder="Delhi, Friends" value="${escape(names.join(', '))}"></label>`;
   const tagLabel = t => `<span class="tag-label"><i style="background:${t.color}"></i>${escape(t.name)}</span>`;
 
@@ -553,20 +556,28 @@ export function openLedger(api, loadAgent) {
   }
 
   function historyPage(s, list, id) {
-    const r = filters.range ?? { period: 'all' };
-    const periods = { today: 'Today', this_week: 'This week', this_month: 'This month', last_n_days: 'Last N days', custom: 'Custom dates', all: 'All dates (tag required)' };
-    page.innerHTML = `<div class="between"><h1>Expenses</h1>${tags.length ? '<button class="text" id="manage-tags">Manage tags</button>' : ''}</div><form id="filters">
-      <label>Period<select name="period">${Object.entries(periods).map(([k,v]) => option(k,v,r.period)).join('')}</select></label>
-      <label>Category<select name="category"><option value="">All categories</option>${context.categories.map(c => option(c,c,filters.category)).join('')}</select></label>
-      <label>Payment<select name="payment"><option value="">All payments</option>${option('none','Unspecified',filters.paymentMethodId === null ? 'none' : '')}
-      ${options.map(o => option(o.id, (o.parentId ? name(o.parentId) + ' / ' : '') + o.name + (o.archived ? ' (archived)' : ''),filters.paymentSubMethodId ?? filters.paymentMethodId)).join('')}</select></label>
-      <label>Description<input type="search" maxlength="500" name="search" placeholder="Search expenses" value="${escape(filters.descriptionContains ?? '')}"></label>
-      ${tagInput(filters.tags)}
-      <label>Match<select name="tagMatch">${option('any','Any tag',filters.tagMatch)}${option('all','All tags',filters.tagMatch)}</select></label>
-      <label>Days<input type="number" min="1" max="3660" name="days" required value="${r.days ?? 7}"></label>
-      <label>From<input type="date" name="from" required value="${filters.range ? s.from : context.today}"></label>
-      <label>Through<input type="date" name="through" required value="${filters.range ? s.through : context.today}"></label>
-      <button>Apply</button><button type="button" class="quiet" id="clear">Clear</button></form>
+    const range = filters.range ?? { period: 'all' };
+    const chips = [];
+    function chip(key, label) {
+      chips.push(`<button class="filter-chip" data-remove="${key}" aria-label="Remove ${escape(label)}">
+        <span>${escape(label)}</span><span aria-hidden="true">?</span></button>`);
+    }
+    if (filters.category) chip('category', filters.category);
+    if (filters.paymentMethodId !== undefined || filters.paymentSubMethodId) {
+      const method = name(filters.paymentMethodId);
+      chip('payment', filters.paymentSubMethodId ? method + ' / ' + name(filters.paymentSubMethodId) : method);
+    }
+    if (filters.descriptionContains) chip('descriptionContains', '?' + filters.descriptionContains + '?');
+    if (filters.tags?.length) {
+      const joiner = filters.tagMatch === 'all' ? ' and ' : ' or ';
+      chip('tags', filters.tags.join(joiner));
+    }
+    page.innerHTML = `<div class="between"><h1>Expenses</h1>${tags.length ? '<button class="text" id="manage-tags">Manage tags</button>' : ''}</div>
+      <div id="filters">
+        <button id="period-picker" aria-haspopup="dialog">${icon('calendar')}${periodLabel(range)}</button>
+        <button id="add-filter" class="quiet" aria-haspopup="dialog">${icon('plus')}Add Filter</button>
+        ${chips.join('')}${chips.length ? '<button class="text" id="clear">Clear filters</button>' : ''}
+      </div>
       <div class="between section-head"><h2>${s.count} ${s.count === 1 ? 'expense' : 'expenses'}</h2><strong>${money(s.totalPaise)}</strong></div>
       <div class="between"><p>${filters.range ? date(s.from) + ' to ' + date(s.through) : 'All dates'}</p>
       ${s.count ? '<button class="text" id="bulk-tags">Tag selected</button>' : ''}</div>
@@ -575,30 +586,71 @@ export function openLedger(api, loadAgent) {
       <button id="more" class="quiet" ${list.nextOffset === null ? 'hidden' : ''}>Load more</button>`;
     if (tags.length) el('manage-tags').onclick = manageTags;
     if (s.count) el('bulk-tags').onclick = bulkTags;
-    const form = el('filters');
-    const fields = form.elements;
-    fields.period.onchange = () => {
-      for (const key of ['days','from','through']) {
-        fields[key].parentElement.hidden = fields[key].disabled = fields.period.value !== (key === 'days' ? 'last_n_days' : 'custom');
-      }
-    };
-    fields.period.onchange();
-    el('clear').onclick = () => navigate('expenses');
-    form.onsubmit = event => {
-      event.preventDefault();
-      const { payment, search, category, days, tags: rawTags, tagMatch, ...range } = Object.fromEntries(new FormData(form));
-      if (days) range.days = Number(days);
-      if (range.from > range.through) return notice('Choose an end date on or after the start date.');
-      const chosen = options.find(o => o.id === payment);
-      const names = splitTags(rawTags);
-      if (range.period === 'all' && !names.length) return notice('Choose a tag to search all dates.');
-      filters = { range: range.period === 'all' ? undefined : range,
-        ...(names.length ? { tags: names, tagMatch } : {}), category: category || undefined, descriptionContains: search.trim() || undefined,
-        paymentMethodId: payment === 'none' ? null : chosen?.parentId ?? chosen?.id,
-        paymentSubMethodId: chosen?.parentId ? payment : undefined };
+    function update(next) {
+      filters = next;
       notice('');
       load();
-    };
+    }
+    el('period-picker').onclick = () => openCalendar(dialog, range, context.today, icon, selected => {
+      if (selected.period === 'all' && !filters.tags?.length) return showFilters(selected);
+      update({ ...filters, range: selected.period === 'all' ? undefined : selected });
+    });
+    el('add-filter').onclick = () => showFilters(range);
+    if (chips.length) el('clear').onclick = () => update({ range: filters.range ?? current().range });
+    for (const button of page.querySelectorAll('#filters [data-remove]')) {
+      button.onclick = () => {
+        const next = { ...filters };
+        const key = button.dataset.remove;
+        if (key === 'payment') {
+          delete next.paymentMethodId;
+          delete next.paymentSubMethodId;
+        } else {
+          delete next[key];
+          if (key === 'tags') {
+            delete next.tagMatch;
+            next.range ??= current().range;
+          }
+        }
+        update(next);
+      };
+    }
+    function showFilters(selected) {
+      dialog.innerHTML = `<form><h2 id="editor-title">Filter expenses</h2>
+          <label>Category<select name="category"><option value="">All categories</option>${context.categories.map(c => option(c,c,filters.category)).join('')}</select></label>
+          <label>Payment<select name="payment"><option value="">All payments</option>${option('none','Unspecified',filters.paymentMethodId === null ? 'none' : '')}
+          ${options.map(o => option(o.id, (o.parentId ? name(o.parentId) + ' / ' : '') + o.name + (o.archived ? ' (archived)' : ''),filters.paymentSubMethodId ?? filters.paymentMethodId)).join('')}</select></label>
+          <label>Description<input type="search" maxlength="500" name="search" placeholder="Search expenses" value="${escape(filters.descriptionContains ?? '')}"></label>
+          ${tagInput(filters.tags, selected.period === 'all')}
+          <label>Match<select name="tagMatch">${option('any','Any tag',filters.tagMatch)}${option('all','All tags',filters.tagMatch)}</select></label>
+          <div class="dialog-actions"><button type="button" class="quiet">Cancel</button><button>Apply</button></div>
+        </form>`;
+      const form = dialog.querySelector('form');
+      const fields = form.elements;
+      fields.tags.oninput = () => {
+        fields.tags.setCustomValidity('');
+        fields.tagMatch.parentElement.hidden = splitTags(fields.tags.value).length < 2;
+      };
+      fields.tags.oninput();
+      form.querySelector('.quiet').onclick = () => dialog.close();
+      form.onsubmit = event => {
+        event.preventDefault();
+        const { payment, search, category, tags: rawTags, tagMatch } = Object.fromEntries(new FormData(form));
+        const chosen = options.find(o => o.id === payment);
+        const names = splitTags(rawTags);
+        if (selected.period === 'all' && !names.length) {
+          fields.tags.setCustomValidity('Choose a tag to search all dates.');
+          return fields.tags.reportValidity();
+        }
+        dialog.close();
+        update({ range: selected.period === 'all' ? undefined : selected,
+          ...(names.length ? { tags: names, tagMatch } : {}), category: category || undefined,
+          descriptionContains: search.trim() || undefined,
+          paymentMethodId: payment === 'none' ? null : chosen?.parentId ?? chosen?.id,
+          paymentSubMethodId: chosen?.parentId ? payment : undefined });
+      };
+      dialog.showModal();
+      if (selected.period === 'all') fields.tags.focus();
+    }
     const more = el('more');
     more.onclick = run(async () => {
       more.disabled = true;

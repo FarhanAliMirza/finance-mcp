@@ -90,6 +90,7 @@ export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManag
     await transport.handleRequest(req, res, req.body);
   });
 
+  app.get('/dates.js', (req, res) => res.sendFile('dates.js', { root: fileURLToPath(new URL('../', import.meta.url)) }));
   app.use(express.static(assets, { extensions: false, index: 'index.html' }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);

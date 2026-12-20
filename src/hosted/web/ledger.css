@@ -195,7 +195,7 @@ button.payment-key.selected { color: var(--accent); text-decoration: underline; 
 .purchase time { grid-column: 2; grid-row: 1 / 3; }
 .entry > strong { text-align: end; min-width: 7rem; }
 .entry:dir(rtl) > strong { text-align: start; }
-#filters + .section-head { margin-block: 2.5rem .25rem; }
+#filters + .section-head { margin-block: 1.25rem .25rem; }
 .pace { margin-block: .8rem; font-size: .94rem; line-height: 1.5; }
 .pace strong { display: block; margin-block-start: .25rem; }
 .recent-tags { padding-block: 1.4rem; border-block-end: 1px solid var(--line); }
@@ -217,8 +217,48 @@ button.payment-key.selected { color: var(--accent); text-decoration: underline; 
 .select-entry .entry { min-width: 0; }
 .select-entry input { flex: none; width: 1.15rem; height: 1.15rem; min-height: 0; margin: 0; accent-color: var(--accent); }
 .tag-preview { max-height: 30vh; overflow: auto; padding-inline-start: 1.3rem; overflow-wrap: anywhere; }
-#filters { display: flex; gap: .9rem; align-items: end; flex-wrap: wrap; }
-#filters label { flex: 1 1 10rem; min-width: 0; }
+#filters { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
+#period-picker, #add-filter { display: flex; align-items: center; gap: .5rem; min-height: 2.8rem; }
+#period-picker {
+  color: var(--ink); background: white; border-color: #b2b9ca; text-align: start;
+}
+#filters svg { width: 1.15rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; }
+.filter-chip {
+  display: flex; align-items: center; gap: .5rem; max-width: 100%; min-height: 2.25rem;
+  background: #eef2ff; color: var(--accent); border: none; padding: .25rem .7rem; border-radius: 1.2rem;
+}
+.filter-chip span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-chip span:last-child { font-size: 1.1rem; }
+.filter-chip:hover { background: #dee6ff; }
+#editor:has(.calendar) { width: min(28rem, 100% - 1rem); }
+.calendar .preset { display: flex; gap: .5rem; }
+.calendar .preset input { width: 6rem; }
+.calendar .period { justify-content: space-between; }
+.calendar .weekdays, .calendar .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; }
+.calendar .weekdays { font-size: .82rem; color: var(--muted); }
+.calendar .days { row-gap: .35rem; }
+.days button {
+  position: relative; display: grid; place-items: center; background: transparent;
+  color: var(--ink); padding: 0; border: none; min-height: 2.5rem; border-radius: 0;
+}
+.days button::before { content: ''; position: absolute; inset: 0; background: #e3efff; opacity: 0; }
+.days button.in-range::before { opacity: 1; }
+.days .start::before { inset-inline-start: 50%; }
+.days .end::before { inset-inline-end: 50%; }
+.days span { position: relative; width: min(2.5rem, 100%); aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; }
+.days [aria-current] span { box-shadow: inset 0 0 0 1px var(--accent); }
+.days :is(.start, .end) span { background: #0864db; color: white; }
+.days button:focus-visible { z-index: 1; outline-offset: -2px; }
+.calendar .selection { font-size: .9rem; color: var(--muted); text-align: center; }
+@media (hover: hover) and (pointer: fine) {
+  #period-picker:hover { border-color: var(--accent); }
+  .days button:not(.start, .end):hover span { background: #edf3ff; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-pointer] .days button::before { transition: opacity var(--press) var(--ease-out); }
+  :root[data-pointer] .days button span { transition: transform var(--press) var(--ease-out); }
+  :root[data-pointer] .days button:active span { transform: scale(.93); }
+}
 select, input { font: 400 1rem/1.4 Inter,sans-serif; border-radius: .4rem; border: 1px solid #b2b9ca; background: var(--white); color: var(--ink); width: 100%; min-width: 0; min-height: 2.8rem; margin-block-start: .35rem; padding: .5rem; }
 label { display: block; min-width: 0; font-size: .94rem; }
 #month { max-width: 15rem; display: block; margin-bottom: 1.25rem; }
@@ -356,7 +396,7 @@ dialog:not([open]), dialog:not([open])::backdrop, #account:not([open]) > div {
   .budget-link { margin-block-start: 1rem; }
   .columns { margin-block-start: 1.35rem; }
   .summary { gap: 1rem; }
-  #filters label { flex-basis: 45%; }
+  #period-picker, #add-filter { padding-inline: .6rem; }
   #editor { padding: 1.1rem; }
   .method-name { gap: .5rem; }
   .method-symbol { width: 2rem; height: 2rem; }
