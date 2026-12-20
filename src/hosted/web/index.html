@@ -44,11 +44,17 @@
   <main class="wrap">
     <section id="session" aria-labelledby="signin-heading">
       <h1 id="signin-heading">Sign in to your ledger</h1>
-      <p id="signin-status" role="status">Checking your session…</p>
+      <p id="signin-status" role="status"><span class="session-check">Checking your session…</span></p>
       <div id="signin"></div>
     </section>
 
     <div id="notice" role="status"></div>
+    <template id="ledger-loading">
+      <div class="ledger-loading" role="status">
+        <span>Loading ledger…</span>
+        <div aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      </div>
+    </template>
     <section id="ledger" hidden></section>
     <dialog id="editor" aria-labelledby="editor-title"></dialog>
     <section id="dashboard" aria-labelledby="keys-heading" hidden>

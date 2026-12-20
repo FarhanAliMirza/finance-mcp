@@ -1,3 +1,4 @@
+import { ledgerCache } from './ledger-cache.js';
 import { openCalendar, periodLabel } from './calendar.js';
 
 const el = id => document.getElementById(id);
@@ -192,6 +193,8 @@ function paise(raw) {
 }
 
 export function openLedger(api, loadAgent) {
+  const { read, write, clear } = ledgerCache(api);
+  const displayed = new Map();
   const root = document.documentElement;
   const line = document.createElement('span');
   line.className = 'nav-line';
@@ -275,7 +278,7 @@ export function openLedger(api, loadAgent) {
     if (!document.hidden && !dialog.open && !page.contains(document.activeElement)) load(true);
   });
   el('add').onclick = run(async () => {
-    context = await api('/context');
+    context = await read('/context');
     if (!dialog.open) expenseForm();
   });
 
@@ -288,7 +291,7 @@ export function openLedger(api, loadAgent) {
       el('secret').textContent = '';
       el('secret-panel').hidden = true;
       for (const status of ['status', 'skill-status', 'server-status']) el(status).textContent = '';
-      page.innerHTML = '<p role="status">Loading ledger...</p>';
+      page.replaceChildren();
     }
     el('nav').hidden = el('tools').hidden = false;
     el('add').disabled = !context;
@@ -296,32 +299,31 @@ export function openLedger(api, loadAgent) {
     el('dashboard').hidden = !page.hidden;
     markView();
     if (view === 'agent') void loadAgent();
+    // Cache hits finish before the next paint. Only show placeholders on slower reads.
+    const loading = !quiet && view !== 'agent' && setTimeout(() => {
+      if (id === generation) page.replaceChildren(el('ledger-loading').content.cloneNode(true));
+    }, 160);
     try {
-      const [ctx, catalog] = await Promise.all([api('/context'), api('/payment-options?includeArchived=true')]);
+      const home = view === 'overview';
+      const spending = home || view === 'expenses';
+      const query = home ? monthQuery(month, context?.today.slice(0, 7)) : filters;
+      const [ctx, catalog, rules, budget, summary, list, tagCatalog] = await Promise.all([
+        read('/context'), read('/payment-options?includeArchived=true'),
+        view === 'rules' && read('/rules'),
+        (home || view === 'budget') && read('/budget' + (month ? '?month=' + month : '')),
+        spending && read('/expenses/summary', query),
+        spending && read('/expenses/query', { ...query, limit: 25 }),
+        spending && read('/tags?includeArchived=true'),
+      ]);
       if (id !== generation) return;
       context = ctx;
       options = catalog.options;
+      displayed.clear();
       el('add').disabled = false;
       if (view === 'agent') return;
       if (view === 'payments') return payments();
-      if (view === 'rules') {
-        const { rules } = await api('/rules');
-        if (id === generation) rulesPage(rules);
-        return;
-      }
-      if (view === 'budget') {
-        const budget = await api('/budget' + (month ? '?month=' + month : ''));
-        if (id === generation) budgetPage(budget);
-        return;
-      }
-      const home = view === 'overview';
-      const query = home ? monthQuery(month, today()) : filters;
-      const [summary, list, budget, tagCatalog] = await Promise.all([
-        api('/expenses/summary', query), api('/expenses/query', { ...query, limit: home ? 5 : 25 }),
-        home && api('/budget' + (month ? '?month=' + month : '')),
-        api('/tags?includeArchived=true'),
-      ]);
-      if (id !== generation) return;
+      if (view === 'rules') return rulesPage(rules.rules);
+      if (view === 'budget') return budgetPage(budget);
       tags = tagCatalog.tags;
       if (home) overview(summary, list, budget);
       else historyPage(summary, list, id);
@@ -330,6 +332,8 @@ export function openLedger(api, loadAgent) {
       if (view === 'agent') return notice(error.message);
       page.innerHTML = `<p role="alert">${escape(error.message)}</p><button id="retry">Retry</button>`;
       el('retry').onclick = () => load();
+    } finally {
+      clearTimeout(loading);
     }
   }
 
@@ -378,7 +382,7 @@ export function openLedger(api, loadAgent) {
         ${option('archived','Archived',t.archived ? 'archived' : '')}</select></label>
       ${targets.length ? '<button type="button" class="text" id="merge">Merge into another tag</button>' : ''}`,
     'Save tag', async ({ name, color, status }) => {
-      await api(path, { name, color, archived: status === 'archived' }, 'PATCH');
+      await write(path, { name, color, archived: status === 'archived' }, 'PATCH');
       if (filters.tags) filters.tags = filters.tags.map(n => n === t.name ? name.trim() : n);
       return { message: 'Tag saved.' };
     });
@@ -387,7 +391,7 @@ export function openLedger(api, loadAgent) {
         <option value="">Choose a tag</option>${targets.map(x => option(x.id,x.name)).join('')}</select></label>
         <p>All expenses tagged ${escape(t.name)} will move to the chosen tag. This cannot be undone.</p>`,
       'Merge tags', async ({ mergeInto }) => {
-        await api(path, { mergeInto }, 'PATCH');
+        await write(path, { mergeInto }, 'PATCH');
         if (filters.tags) filters.tags = [...new Set(filters.tags.map(n => n === t.name ? targets.find(x => x.id === mergeInto).name : n))];
         return { message: 'Tags merged.' };
       }, true);
@@ -405,7 +409,7 @@ export function openLedger(api, loadAgent) {
     'Confirm changes', async values => {
       const names = splitTags(values.tags);
       if (!names.length) throw new Error('Enter a tag name.');
-      await api('/expenses/tags', { action: values.action, tags: names, confirmed: true,
+      await write('/expenses/tags', { action: values.action, tags: names, confirmed: true,
         expenseIds: selected.map(input => input.dataset.select) });
       return { message: 'Tags updated.' };
     });
@@ -420,6 +424,7 @@ export function openLedger(api, loadAgent) {
   }
 
   function rows(entries) {
+    for (const entry of entries) displayed.set(String(entry.id), entry);
     return entries.map(e => `${view === 'expenses' ? `<div class="select-entry"><input type="checkbox" data-select="${e.id}"
       aria-label="${escape(date(e.date) + ' · ' + e.description + ' · ' + money(e.amountPaise))}">` : ''}<button class="entry" data-entry="${escape(e.id)}">
       <span class="purchase">${icon(e.category)}<span><strong>${escape(e.description)}</strong>
@@ -435,7 +440,7 @@ export function openLedger(api, loadAgent) {
     const spendingSelected = page.querySelector('.chart-mode button:last-child[aria-pressed=true]');
     const focusedMonthButton = page.querySelector('.period button:focus')?.id;
     const showChart = s.totalPaise > 0 || b.limitPaise > 0;
-    const openBudget = () => navigate('budget', current(), b.month);
+    const openBudget = () => navigate('budget', current(), b.month === today() ? undefined : b.month);
     page.innerHTML = `<section class="summary" data-month="${b.month}">
       <div class="balance">
       <div class="period"><h1>${monthTitle(b.month)}</h1>
@@ -459,7 +464,7 @@ export function openLedger(api, loadAgent) {
       ${b.month === today() ? recentTags() : ''}
       <div class="columns" ${s.count ? '' : 'hidden'}><section>
       <div class="between section-head"><h2>Recent expenses</h2><button class="text" id="all">View all</button></div>
-      ${rows(list.expenses) || '<p>No purchases to show.</p>'}
+      ${rows(list.expenses.slice(0, 5)) || '<p>No purchases to show.</p>'}
       </section><aside>
       <div class="between section-head"><h2>Payment methods</h2></div>
       <div id="groups"></div></aside></div>`;
@@ -657,7 +662,7 @@ export function openLedger(api, loadAgent) {
     more.onclick = run(async () => {
       more.disabled = true;
       try {
-        list = await api('/expenses/query', { ...filters, offset: list.nextOffset });
+        list = await read('/expenses/query', { ...filters, offset: list.nextOffset });
         if (id !== generation) return;
         el('entries').insertAdjacentHTML('beforeend', rows(list.expenses));
         more.hidden = list.nextOffset === null;
@@ -682,7 +687,8 @@ export function openLedger(api, loadAgent) {
         const result = await save(Object.fromEntries(new FormData(form)));
         if (!dialog.contains(form)) return;
         dialog.close();
-        await load();
+        displayed.clear();
+        void load(true);
         notice(result.message);
         if (result.id) {
           const link = document.createElement('button');
@@ -704,6 +710,9 @@ export function openLedger(api, loadAgent) {
   async function checkExpense(e) {
     const latest = await api('/expenses/' + e.id);
     if (Object.keys(e).some(key => JSON.stringify(latest.expense[key]) !== JSON.stringify(e[key]))) {
+      clear();
+      displayed.clear();
+      void load(true);
       throw new Error('This expense changed. Close this form and reopen the expense to review it.');
     }
   }
@@ -734,13 +743,13 @@ export function openLedger(api, loadAgent) {
         const changes = Object.fromEntries(Object.entries(data).filter(([k,v]) => JSON.stringify(v) !== JSON.stringify(e[k])));
         if (!Object.keys(changes).length) throw new Error('Change a field before saving.');
         await checkExpense(e);
-        result = await api('/expenses/' + e.id, { changes }, 'PATCH');
+        result = await write('/expenses/' + e.id, { changes }, 'PATCH');
       } else {
         const payload = JSON.stringify(data);
         if (pending && pending.payload !== payload) throw new Error('Check history before submitting different details.');
         pending ??= { payload, requestKey: crypto.randomUUID() };
         try {
-          result = await api('/expenses', { ...data, requestKey: pending.requestKey });
+          result = await write('/expenses', { ...data, requestKey: pending.requestKey });
         } catch (error) {
           if (error.status === 400 || error.code === 'tag_archived' || error.code?.startsWith('invalid_payment')) pending = undefined;
           if (error.name === 'TimeoutError' || error instanceof TypeError) {
@@ -765,7 +774,7 @@ export function openLedger(api, loadAgent) {
       edit('Delete expense?', `<p>${escape(e.description)} · ${date(e.date)} · ${money(e.amountPaise)}</p>`,
         'Delete expense', async () => {
           await checkExpense(e);
-          await api('/expenses/' + e.id + '/delete', { confirmed: true });
+          await write('/expenses/' + e.id + '/delete', { confirmed: true });
           return { message: 'Expense deleted.' };
         }, true);
     });
@@ -773,7 +782,7 @@ export function openLedger(api, loadAgent) {
 
   document.addEventListener('click', run(async event => {
     const id = event.target.closest('[data-entry]')?.dataset.entry;
-    if (id) expenseForm((await api('/expenses/' + id)).expense);
+    if (id) expenseForm(displayed.get(id) ?? (await api('/expenses/' + id)).expense);
   }));
 
   function rulesPage(rules) {
@@ -797,7 +806,7 @@ export function openLedger(api, loadAgent) {
         <fieldset class="rule-scope"><legend>Categories (leave blank for all)</legend>
           ${context.categories.map(c => `<label><input type="checkbox" name="category" value="${c}">${c}</label>`).join('')}
         </fieldset>`, 'Create rule', async ({ tag, from, through }) => {
-        await api('/rules', { tag, from, through, categories: new FormData(form).getAll('category') });
+        await write('/rules', { tag, from, through, categories: new FormData(form).getAll('category') });
         return { message: 'Tagging rule saved.' };
       });
       form.elements.from.oninput = () => { form.elements.through.min = form.elements.from.value; };
@@ -807,7 +816,7 @@ export function openLedger(api, loadAgent) {
       button.onclick = () => edit('Extend ' + r.tag, `<p>Currently through ${date(r.through)}</p>
         <label>New end date<input required type="date" name="through" min="${r.through}"></label>`,
       'Extend rule', async values => {
-        await api('/rules/' + r.id, values, 'PATCH');
+        await write('/rules/' + r.id, values, 'PATCH');
         return { message: 'Rule extended.' };
       });
     }
@@ -816,7 +825,7 @@ export function openLedger(api, loadAgent) {
       button.onclick = () => edit('Remove rule for ' + r.tag + '?',
         '<p>All agents will stop using this rule. Existing expense tags will stay in place.</p>',
         'Remove rule', async () => {
-          await api('/rules/' + r.id + '/remove', {});
+          await write('/rules/' + r.id + '/remove', {});
           return { message: 'Rule removed.' };
         }, true);
     }
@@ -843,7 +852,7 @@ export function openLedger(api, loadAgent) {
       edit('Monthly budget', amountField(b.limitPaise) +
         `<p>This limit applies from ${monthTitle(b.month)} until you change it. Earlier months keep their limits.</p>`,
         'Save budget', async values => {
-          await api('/budget', { amountPaise: paise(values.amount) }, 'PUT');
+          await write('/budget', { amountPaise: paise(values.amount) }, 'PUT');
           return { message: 'Budget saved.' };
         });
     };
@@ -889,14 +898,14 @@ export function openLedger(api, loadAgent) {
       if (archive) return edit('Archive ' + name(archive) + '?',
         '<p>This hides the option and any sub-methods on new expenses. Previous expenses keep their payment details.</p>',
         'Archive', async () => {
-          await api('/payment-options/' + archive + '/archive', {});
+          await write('/payment-options/' + archive + '/archive', {});
           return { message: 'Payment option archived.' };
         }, true);
       edit(rename ? 'Rename payment option' : child ? 'Add under ' + name(child) : 'Add payment method',
         `<label>Name<input name="name" required maxlength="80" value="${rename ? escape(name(rename)) : ''}"></label>`,
         'Save', async values => {
-          if (rename) await api('/payment-options/' + rename, values, 'PATCH');
-          else await api('/payment-options', { ...values, parentId: child });
+          if (rename) await write('/payment-options/' + rename, values, 'PATCH');
+          else await write('/payment-options', { ...values, parentId: child });
           if (child) expandedMethods.add(child);
           return { message: 'Payment option saved.' };
         });
