@@ -116,7 +116,10 @@ progress::-moz-progress-bar { background: var(--fill); }
 }
 .legend {
   --row-height: max(43px, 2.86rem);
-  max-block-size: calc(6 * var(--row-height));
+  --visible-rows: 6;
+  min-block-size: calc(min(var(--row-count), var(--visible-rows)) * var(--row-height));
+  max-block-size: calc(var(--visible-rows) * var(--row-height));
+  scrollbar-gutter: stable;
   overflow-y: auto;
   padding-inline-end: .8rem;
   scroll-padding-block: .5rem;
@@ -142,7 +145,7 @@ progress::-moz-progress-bar { background: var(--fill); }
 }
 @container (max-width: 31.99rem) {
   .distribution { grid-template-columns: minmax(0,1fr); gap: 1rem; }
-  .legend { max-block-size: calc(5 * var(--row-height)); }
+  .legend { --visible-rows: 5; }
   .wheel { width: 12.5rem; }
 }
 @container (max-width: 22rem) {

@@ -101,6 +101,8 @@ function categoryChart(summary, limit, select, openBudget) {
   const arcs = chart.querySelectorAll('circle');
   const legend = chart.querySelector('.legend');
   const rows = legend.querySelectorAll('.category');
+  // Reserve the budget layout when Spending hides the Remaining row.
+  legend.style.setProperty('--row-count', rows.length);
   function updateEdges() {
     const { scrollTop, scrollHeight, clientHeight } = legend;
     legend.classList.toggle('more-above', scrollTop > 1);
