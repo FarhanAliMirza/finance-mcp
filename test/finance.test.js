@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -51,7 +52,14 @@ test('stdio tools persist expenses and preserve payment and retry semantics', as
   clients.push(second);
 
   const { tools } = await first.listTools();
-  assert.equal(tools.length, 20);
+  assert.equal(tools.length, 21);
+  assert.equal(tools.find(tool => tool.name === 'get_finance_ledger_skill').annotations.readOnlyHint, true);
+  const skill = await first.callTool({ name: 'get_finance_ledger_skill', arguments: {} });
+  const markdown = await readFile(new URL('../.agents/skills/finance-ledger/SKILL.md', import.meta.url), 'utf8');
+  assert.equal(skill.content[0].text, markdown);
+  assert.deepEqual(skill.structuredContent, {
+    filename: 'finance-ledger/SKILL.md', markdown, sha256: createHash('sha256').update(markdown).digest('hex'),
+  });
   const { today, currency } = await call(first, 'ledger_context');
   assert.equal(currency, 'INR');
   assert.ok(isCalendarDate(today));

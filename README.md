@@ -73,6 +73,12 @@ The dashboard sends a Clerk session token with each request to `/api/ledger` and
 
 When Clerk rotates its signing key, update `CLERK_JWT_KEY` and restart the web service. A signed token can remain valid until it expires. To block dashboard access at once, remove the owner's link in `finance.dashboard_users`. Revoke agent keys separately.
 
+#### Update the agent skill
+
+Call `get_finance_ledger_skill` with no arguments. The tool returns the full Markdown as text. Its structured result includes `filename`, `markdown` and `sha256`. An agent with file access can compare the checksum and save the updated file in its skills directory.
+
+Hosted clients get the version on the running deployment. Local clients get the version in their checkout. Both read the file on each call. For a direct download, use `GET /skills/finance-ledger/SKILL.md` on the hosted server.
+
 #### Connect an agent
 
 Create a key and copy it immediately to the MCP host's secret settings. Configure the hosted `/mcp` URL with `Authorization: Bearer <key>` on every request. Each account can have three active keys. Each key expires after 90 days. Replace or revoke keys in the dashboard. Signing out leaves agent connections active. Local stdio needs no credentials.

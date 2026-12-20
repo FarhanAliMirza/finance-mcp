@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { isCalendarDate } from './dates.js';
@@ -42,8 +44,27 @@ const filters = {
   descriptionContains: description.optional(),
 };
 
+export const skillFile = new URL('../.agents/skills/finance-ledger/SKILL.md', import.meta.url);
+
 export function createFinanceServer(ledger, execute = run => run()) {
   const server = new McpServer({ name: 'finance-mcp', version: '1.0.0' });
+
+  server.registerTool('get_finance_ledger_skill', {
+    description: 'Download the current finance-ledger skill from this server. Save the Markdown as finance-ledger/SKILL.md to install or update the skill.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, async () => {
+    try {
+      const markdown = await readFile(skillFile, 'utf8');
+      const sha256 = createHash('sha256').update(markdown).digest('hex');
+      return {
+        content: [{ type: 'text', text: markdown }],
+        structuredContent: { filename: 'finance-ledger/SKILL.md', sha256, markdown },
+      };
+    } catch {
+      return { isError: true, content: [{ type: 'text', text: 'The server could not read the finance-ledger skill.' }] };
+    }
+  });
 
   function register(name, description, inputSchema, annotations, run) {
     server.registerTool(name, { description, inputSchema, annotations }, async input => {

@@ -7,6 +7,10 @@ description: Log and correct expenses, check spending and budgets, or manage pay
 
 Use the `finance-mcp` tools. Check `ledger_context` for the ledger date, timezone, or categories. Send amounts in whole paise and show them in rupees. For example, send `15025` for ₹150.25. Use the tool result when confirming a save or reporting a total.
 
+## Update this skill
+
+When the user asks for an update, call `get_finance_ledger_skill` with no arguments. Compare `sha256` with the installed file's SHA-256 checksum. If they differ, save `markdown` as UTF-8 in `finance-ledger/SKILL.md` in the host's skills directory. Preserve any local edits. If the host cannot write files, give the user the Markdown to save.
+
 ## Record expenses
 
 - Only supply `tags` when requested. Never prompt for tags or infer them. Pass names as an array, e.g. `["Delhi", "Friends"]`. Missing tags are created on first use. Names ignore case and cannot contain commas.

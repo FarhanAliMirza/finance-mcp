@@ -47,6 +47,10 @@ test('hosted links isolate accounts and enforce the active-key limit', { skip: !
     return result.structuredContent;
   }
   const client1 = await connect(first.secret);
+  const skill = await call(client1, 'get_finance_ledger_skill');
+  const download = await fetch(new URL('/skills/finance-ledger/SKILL.md', url));
+  assert.equal(download.headers.get('cache-control'), 'no-cache');
+  assert.equal(skill.markdown, await download.text());
   const client2 = await connect(second.secret);
   const clientB = await connect(other.secret);
   const options = await call(client1, 'list_payment_options');

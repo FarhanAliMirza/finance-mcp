@@ -5,7 +5,7 @@ import { clerkIssuer, installAuth, isPrivateLanOrigin, originAllowed } from './a
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { createFinanceServer } from '../finance-tools.js';
+import { createFinanceServer, skillFile } from '../finance-tools.js';
 import { LedgerError } from '../ledger.js';
 import { authenticateKey, changeKey, HostedLedger, listKeys } from './database.js';
 
@@ -40,8 +40,7 @@ export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManag
     res.json({ status: 'ok', keyManagementEnabled: Boolean(issuer && keyManagementEnabled) });
   });
   app.get('/skills/finance-ledger/SKILL.md', (_req, res) => {
-    const skill = new URL('../../.agents/skills/finance-ledger/SKILL.md', import.meta.url);
-    res.type('text/markdown').sendFile(fileURLToPath(skill), { dotfiles: 'allow' });
+    res.set('Cache-Control', 'no-cache').type('text/markdown').sendFile(fileURLToPath(skillFile), { dotfiles: 'allow' });
   });
   app.get('/app-config.js', (req, res) => {
     const host = req.get('host');
