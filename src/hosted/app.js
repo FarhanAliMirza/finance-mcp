@@ -16,7 +16,9 @@ const keyAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('revoke'), id: z.uuid() }),
 ]);
 
-export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManagementEnabled = false, lanAccess = false }) {
+export function createHostedApp({
+  pool, origin, publishableKey, jwtKey, keyManagementEnabled = false, lanAccess = false, autoProvision = false,
+}) {
   origin = new URL(origin).origin;
   const issuer = publishableKey && jwtKey ? clerkIssuer(publishableKey) : null;
   const clerk = issuer ? [issuer, 'https://challenges.cloudflare.com'] : [];
@@ -52,7 +54,7 @@ export function createHostedApp({ pool, origin, publishableKey, jwtKey, keyManag
     })};`);
   });
 
-  installAuth(app, pool, origin, issuer, jwtKey, lanAccess);
+  installAuth(app, pool, origin, issuer, jwtKey, { lanAccess, autoProvision });
   app.use('/api/ledger', json, ledgerRoutes(pool));
   app.use('/api/keys', (_req, res, next) => {
     if (!keyManagementEnabled) return res.status(503).json({ message: 'Key management is paused.' });

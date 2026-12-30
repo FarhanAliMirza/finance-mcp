@@ -11,6 +11,7 @@ const app = createHostedApp({
   pool, origin: APP_ORIGIN,
   keyManagementEnabled: process.env.FINANCE_ENABLE_KEY_MANAGEMENT === 'true',
   lanAccess: process.env.FINANCE_LAN_ACCESS === 'true',
+  autoProvision: process.env.FINANCE_AUTO_PROVISION === 'true',
 });
 await migrate(pool);
 const server = app.listen(Number(PORT), '0.0.0.0', () => console.log(`Finance MCP is listening on port ${PORT}`));

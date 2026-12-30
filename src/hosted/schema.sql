@@ -127,3 +127,5 @@ CREATE TABLE IF NOT EXISTS finance.dashboard_users (
   account_id text UNIQUE NOT NULL REFERENCES finance.accounts(id),
   PRIMARY KEY (issuer, user_id)
 );
+
+ALTER TABLE finance.dashboard_users ADD COLUMN IF NOT EXISTS revoked_at timestamptz;

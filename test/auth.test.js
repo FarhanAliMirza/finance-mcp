@@ -22,8 +22,10 @@ function session(sub, overrides = {}, cat = 'cl_B7d4PD111AAA') {
   return data + '.' + sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url');
 }
 
-async function serve(t, pool, keyManagementEnabled = true) {
-  const server = createHostedApp({ pool, origin, publishableKey, jwtKey, keyManagementEnabled }).listen(0, '127.0.0.1');
+async function serve(t, pool, keyManagementEnabled = true, autoProvision = false) {
+  const server = createHostedApp({
+    pool, origin, publishableKey, jwtKey, keyManagementEnabled, autoProvision,
+  }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
   return (path, token, body, caller = origin, method = body ? 'POST' : 'GET') => fetch('http://127.0.0.1:' + server.address().port + path, {
@@ -111,6 +113,42 @@ test('linked owners can use their ledger with key management off', { skip: !proc
   assert.equal((await request(item + '/delete', token, {})).status, 400);
   assert.equal((await request(item + '/delete', token, { confirmed: true })).status, 200);
   assert.equal((await request(path, token, data)).status, 409);
+});
+
+test('first sign-in provisions one private ledger and preserves existing links', { skip: !process.env.TEST_DATABASE_URL }, async t => {
+  const pool = database(process.env.TEST_DATABASE_URL);
+  t.after(() => pool.end());
+  await migrate(pool);
+  const request = await serve(t, pool, true, true);
+  const owner = subject(), newcomer = subject(), rejected = subject();
+  const existing = await linkAccount(pool, issuer, owner);
+  const old = await changeKey(pool, existing, { action: 'create', label: 'existing' });
+  const list = '/api/keys';
+  const readLinks = () => pool.query(
+    'SELECT user_id, account_id FROM finance.dashboard_users WHERE issuer = $1 AND user_id = ANY($2)',
+    [issuer, [owner, newcomer, rejected]]);
+
+  assert.equal((await request(list, session(rejected, { sts: 'pending' }))).status, 401);
+  assert.deepEqual((await readLinks()).rows, [{ user_id: owner, account_id: existing }]);
+  const token = session(newcomer);
+  const responses = await Promise.all(Array.from({ length: 6 }, () => request(list, token)));
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).keys, []);
+  }
+  const { rows } = await readLinks();
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find(row => row.user_id === owner).account_id, existing);
+  const provisioned = rows.find(row => row.user_id === newcomer).account_id;
+  assert.notEqual(provisioned, existing);
+  const options = await request('/api/ledger/payment-options', token);
+  assert.equal((await options.json()).options.length, 4);
+  assert.deepEqual((await (await request(list, session(owner))).json()).keys.map(key => key.id), [old.key.id]);
+
+  await pool.query('UPDATE finance.dashboard_users SET revoked_at = now() WHERE issuer = $1 AND user_id = $2',
+    [issuer, newcomer]);
+  assert.equal((await request(list, token)).status, 403);
+  assert.equal((await readLinks()).rows.find(row => row.user_id === newcomer).account_id, provisioned);
 });
 
 test('only linked Clerk users manage local keys for their own ledger', { skip: !process.env.TEST_DATABASE_URL }, async t => {

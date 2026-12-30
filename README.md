@@ -45,10 +45,10 @@ Deploy the repository root as the web service and attach a private PostgreSQL se
 
 Clerk handles dashboard sign-in, recovery and sign-out. The server checks [Clerk session tokens](https://clerk.com/docs/reference/backend/verify-token) locally. PostgreSQL holds the account links and agent key digests. The MCP endpoint works without Clerk.
 
-1. Set Clerk to restricted sign-up. Invite owners through Clerk. Use the same Clerk instance for both keys below.
+1. Choose the Clerk access mode for the app. Use Invite-only to require invitations for new users. Use the same Clerk instance for both keys below.
 2. Set `CLERK_PUBLISHABLE_KEY` to the publishable key. Set `CLERK_JWT_KEY` to the PEM public key from the Clerk dashboard. The service accepts literal newlines or `\n`. It needs no Clerk secret key.
 3. Set `FINANCE_ENABLE_KEY_MANAGEMENT=true` to allow owners to manage agent keys. Linked owners can use the ledger even when this flag is off. Start the service with `node src/hosted/start.js`. Use the exact `APP_ORIGIN`, including the port. Local tests can use HTTP on localhost or 127.0.0.1.
-4. Verify each owner's identity. Copy their user ID from Clerk. Run one command below with the same `DATABASE_URL` and `CLERK_PUBLISHABLE_KEY`. Replace the example IDs.
+4. Set `FINANCE_AUTO_PROVISION=true` to give each new dashboard user an empty ledger on their first verified sign-in. This applies to anyone who can sign in through the configured Clerk instance. An existing account link takes precedence. For an owner who needs an existing ledger, verify their identity and link their Clerk user ID before their first sign-in.
 
 ```sh
 # Create a ledger for a new owner.
@@ -57,7 +57,7 @@ node src/hosted/link-account.js user_Example123
 node src/hosted/link-account.js user_Example123 existing-account-id
 ```
 
-For migration, use the exact ID from `finance.accounts`. Omitting it creates a separate ledger. An operator must link each account once. The server never matches accounts by email. It ignores old password and session tables. The migration leaves those tables intact.
+For migration, use the exact ID from `finance.accounts`. Omitting it creates a separate ledger. If automatic provisioning is disabled, an operator must link each account once. The server never matches accounts by email. It ignores old password and session tables. The migration leaves those tables intact.
 
 #### Use the dashboard
 
@@ -71,7 +71,7 @@ Open Agent to copy the MCP server URL and manage API keys. Copy the JSON templat
 
 The dashboard sends a Clerk session token with each request to `/api/ledger` and `/api/keys`. The server checks the signature, expiry, issuer and app origin. It looks up the issuer and user ID in `finance.dashboard_users`. POST, PATCH and PUT require a matching Origin header. The ledger routes share validation and operations with MCP. Only agent connections need an API key.
 
-When Clerk rotates its signing key, update `CLERK_JWT_KEY` and restart the web service. A signed token can remain valid until it expires. To block dashboard access at once, remove the owner's link in `finance.dashboard_users`. Revoke agent keys separately.
+When Clerk rotates its signing key, update `CLERK_JWT_KEY` and restart the web service. A signed token can remain valid until it expires. To block dashboard access at once, set `revoked_at` to `now()` on the owner's row in `finance.dashboard_users`. Keep the row so the sign-in cannot create another ledger. Revoke agent keys separately.
 
 #### Update the agent skill
 

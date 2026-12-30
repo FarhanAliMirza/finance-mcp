@@ -13,12 +13,34 @@ export function clerkIssuer(publishableKey) {
 
 export async function linkAccount(pool, issuer, userId, existingId) {
   if (!userPattern.test(userId)) throw new Error('Supply a Clerk user ID.');
+  return withDashboardUserLock(pool, issuer, userId, client => insertDashboardLink(client, issuer, userId, existingId));
+}
+
+async function withDashboardUserLock(pool, issuer, userId, work) {
   return transaction(pool, async client => {
-    const id = existingId ?? randomUUID();
-    if (!existingId) await ensureAccount(client, id);
-    await client.query('INSERT INTO finance.dashboard_users (issuer, user_id, account_id) VALUES ($1, $2, $3)',
-      [issuer, userId, id]);
-    return id;
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [issuer, userId]);
+    return work(client);
+  });
+}
+
+async function insertDashboardLink(client, issuer, userId, existingId) {
+  const id = existingId ?? randomUUID();
+  if (!existingId) await ensureAccount(client, id);
+  await client.query('INSERT INTO finance.dashboard_users (issuer, user_id, account_id) VALUES ($1, $2, $3)',
+    [issuer, userId, id]);
+  return id;
+}
+
+async function dashboardLink(db, issuer, userId) {
+  const { rows: [link] } = await db.query(
+    'SELECT account_id, revoked_at FROM finance.dashboard_users WHERE issuer = $1 AND user_id = $2', [issuer, userId]);
+  return link;
+}
+
+async function provisionDashboardLink(pool, issuer, userId) {
+  return withDashboardUserLock(pool, issuer, userId, async client => {
+    const link = await dashboardLink(client, issuer, userId);
+    return link ?? { account_id: await insertDashboardLink(client, issuer, userId), revoked_at: null };
   });
 }
 
@@ -36,7 +58,7 @@ export function originAllowed(candidate, origin, lanAccess = false) {
   return candidate === origin || (lanAccess && isPrivateLanOrigin(candidate));
 }
 
-export function installAuth(app, pool, origin, issuer, jwtKey, lanAccess = false) {
+export function installAuth(app, pool, origin, issuer, jwtKey, { lanAccess, autoProvision } = {}) {
   if (!origin.startsWith('https:') && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) {
     throw new Error('APP_ORIGIN requires HTTPS outside localhost.');
   }
@@ -52,10 +74,11 @@ export function installAuth(app, pool, origin, issuer, jwtKey, lanAccess = false
         !userPattern.test(claims.sub) || claims.sts === 'pending' || !Number.isFinite(claims.exp)) {
       return res.status(401).json({ message: 'Reload the page to sign in again.' });
     }
-    const { rows } = await pool.query(
-      'SELECT account_id FROM finance.dashboard_users WHERE issuer = $1 AND user_id = $2', [issuer, claims.sub]);
-    if (!rows.length) return res.status(403).json({ message: 'Ask the operator to link your login to a ledger.' });
-    res.locals.accountId = rows[0].account_id;
+    let link = await dashboardLink(pool, issuer, claims.sub);
+    if (!link && autoProvision) link = await provisionDashboardLink(pool, issuer, claims.sub);
+    if (!link) return res.status(403).json({ message: 'Ask the operator to link your login to a ledger.' });
+    if (link.revoked_at) return res.status(403).json({ message: 'Your dashboard access was revoked.' });
+    res.locals.accountId = link.account_id;
     next();
   });
 }
